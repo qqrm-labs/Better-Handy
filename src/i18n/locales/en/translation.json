@@ -515,8 +515,8 @@
       },
       "updateChecks": {
         "label": "Check for Updates",
-        "description": "Automatically check for new versions of Handy",
-        "lockedDescription": "Disabled by system configuration (HANDY_DISABLE_UPDATER)"
+        "description": "Automatically check for new versions of Better Handy",
+        "lockedDescription": "Disabled in this Better Handy build"
       },
       "whatsNewPreview": {
         "title": "Preview What's New",
