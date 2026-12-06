@@ -11,21 +11,24 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Controls::EM_SETSEL;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_RETURN,
+    GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_RETURN, VK_V,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GetForegroundWindow, GetMessageW, GetWindowLongPtrW, PeekMessageW, PostThreadMessageW,
     RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
     UnregisterClassW, ES_AUTOHSCROLL, GWLP_USERDATA, GWLP_WNDPROC, MSG, PM_REMOVE, SW_SHOW,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYDOWN, WM_SETTEXT,
-    WNDCLASSW, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYDOWN, WM_PASTE,
+    WM_SETTEXT, WNDCLASSW, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
 };
 
 const WAKE: u32 = WM_APP + 0x71;
 const WAIT: Duration = Duration::from_secs(10);
 static FIXTURE_LOCK: Mutex<()> = Mutex::new(());
 static SUBMIT_COUNT: AtomicUsize = AtomicUsize::new(0);
+static V_KEY_COUNT: AtomicUsize = AtomicUsize::new(0);
+static V_WITHOUT_CTRL_COUNT: AtomicUsize = AtomicUsize::new(0);
+static PASTE_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) enum Action {
     FocusA(usize, usize),
@@ -35,6 +38,7 @@ pub(crate) enum Action {
     ReadA,
     ReadOther,
     ReadB,
+    Diagnostics,
     DestroyA,
     Stop,
 }
@@ -55,6 +59,9 @@ impl Fixture {
     pub(crate) fn start() -> Self {
         let serial = FIXTURE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         SUBMIT_COUNT.store(0, Ordering::Release);
+        V_KEY_COUNT.store(0, Ordering::Release);
+        V_WITHOUT_CTRL_COUNT.store(0, Ordering::Release);
+        PASTE_COUNT.store(0, Ordering::Release);
         let (sender, receiver) = mpsc::channel();
         let (ready, result) = mpsc::channel();
         let worker = thread::spawn(move || fixture_thread(receiver, ready));
@@ -175,10 +182,17 @@ unsafe extern "system" fn edit_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    if message == WM_KEYDOWN
-        && wparam.0 == VK_RETURN.0 as usize
-        && unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0
-    {
+    let control_down = unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0;
+    if message == WM_KEYDOWN && wparam.0 == VK_V.0 as usize {
+        V_KEY_COUNT.fetch_add(1, Ordering::AcqRel);
+        if !control_down {
+            V_WITHOUT_CTRL_COUNT.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+    if message == WM_PASTE {
+        PASTE_COUNT.fetch_add(1, Ordering::AcqRel);
+    }
+    if message == WM_KEYDOWN && wparam.0 == VK_RETURN.0 as usize && control_down {
         SUBMIT_COUNT.fetch_add(1, Ordering::AcqRel);
         return LRESULT(0);
     }
@@ -302,6 +316,15 @@ fn fixture_thread(receiver: mpsc::Receiver<Request>, ready: mpsc::Sender<u32>) {
                 Action::ReadA => read_value(edit_a),
                 Action::ReadOther => read_value(other_field),
                 Action::ReadB => read_value(edit_b),
+                Action::Diagnostics => format!(
+                    "text={:?}; other={:?}; v_keydown={}; v_without_ctrl={}; wm_paste={}; ctrl_enter={}",
+                    read_value(edit_a),
+                    read_value(other_field),
+                    V_KEY_COUNT.load(Ordering::Acquire),
+                    V_WITHOUT_CTRL_COUNT.load(Ordering::Acquire),
+                    PASTE_COUNT.load(Ordering::Acquire),
+                    SUBMIT_COUNT.load(Ordering::Acquire),
+                ),
                 Action::DestroyA => {
                     unsafe { DestroyWindow(edit_a) }.unwrap();
                     String::new()

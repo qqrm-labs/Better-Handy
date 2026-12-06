@@ -18,12 +18,19 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 fn wait_until(description: &str, mut check: impl FnMut() -> bool) {
+    wait_until_with_diagnostics(description, &mut check, String::new);
+}
+
+fn wait_until_with_diagnostics(
+    description: &str,
+    mut check: impl FnMut() -> bool,
+    diagnostics: impl FnOnce() -> String,
+) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while !check() {
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for {description}"
-        );
+        if Instant::now() >= deadline {
+            panic!("timed out waiting for {description}; {}", diagnostics());
+        }
         thread::sleep(Duration::from_millis(50));
     }
 }
@@ -35,13 +42,27 @@ fn production_ctrl_v_and_ctrl_enter_insert_and_submit() {
     fixture.call(Action::FocusA(7, 7));
     let app = AppHandle::new();
     clipboard::write_text_to_clipboard(&app, "dictation ").unwrap();
+    let target = TargetSnapshot::capture().expect("capture target before production chords");
+    assert!(
+        target.is_current(),
+        "target changed before production chords"
+    );
     let mut enigo = enigo::Enigo::new(&enigo::Settings::default()).unwrap();
     input::send_paste_ctrl_v(&mut enigo, 100).unwrap();
     thread::sleep(Duration::from_millis(60));
     input::send_return_key(&mut enigo, AutoSubmitKey::CtrlEnter).unwrap();
-    wait_until("real Ctrl+V text", || {
-        fixture.call(Action::ReadA) == "before dictation after"
-    });
+    wait_until_with_diagnostics(
+        "real Ctrl+V text",
+        || fixture.call(Action::ReadA) == "before dictation after",
+        || {
+            format!(
+                "target_current={}; clipboard={:?}; {}",
+                target.is_current(),
+                clipboard::read_text(),
+                fixture.call(Action::Diagnostics)
+            )
+        },
+    );
     wait_until("real Ctrl+Enter", || fixture.submit_count() == 1);
     assert_eq!(fixture.call(Action::ReadOther), "untouched sibling");
     assert_eq!(fixture.call(Action::ReadB), "untouched B");
