@@ -51,7 +51,7 @@ test("artifact-only checks can avoid retained installer storage", () => {
   }
 });
 
-test("artifact overlay preserves production identity and updater trust", () => {
+test("artifact overlay matches the fork's unsigned production identity", () => {
   const configPath = new URL(
     "../../src-tauri/tauri.conf.json",
     import.meta.url,
@@ -79,12 +79,12 @@ test("artifact overlay preserves production identity and updater trust", () => {
     });
     assert.deepEqual(readFileSync(configPath), before);
     const production = JSON.parse(before);
-    assert.equal(production.bundle.createUpdaterArtifacts, true);
-    assert.match(production.bundle.windows.signCommand, /trusted-signing-cli/);
-    assert.ok(production.plugins.updater.pubkey);
-    assert.deepEqual(production.plugins.updater.endpoints, [
-      "https://github.com/cjpais/Handy/releases/latest/download/latest.json",
-    ]);
+    // Better Handy publishes no signed releases or updater artifacts of its own
+    // yet, so the tracked production config is already unsigned; the overlay
+    // must stay a no-op on top of it rather than silently weakening signing.
+    assert.equal(production.bundle.createUpdaterArtifacts, false);
+    assert.equal(production.bundle.windows.signCommand, undefined);
+    assert.equal(production.plugins?.updater, undefined);
     assert.match(
       readFileSync(env.GITHUB_OUTPUT, "utf8"),
       /artifact-label=unsigned-test-/,

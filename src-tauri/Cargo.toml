@@ -1,7 +1,7 @@
 [package]
 name = "handy"
 version = "0.9.7"
-description = "Handy"
+description = "Better Handy"
 authors = ["cjpais"]
 edition = "2021"
 license = "MIT"
@@ -98,10 +98,6 @@ signal-hook = "0.3"
 tauri-plugin-autostart = "2.5.1"
 tauri-plugin-global-shortcut = "2.3.1"
 tauri-plugin-single-instance = "2.3.2"
-# Handy publishes Tauri v2 updater artifacts (raw Windows installers and Linux
-# AppImages), so the legacy v1 archive compatibility feature is unnecessary.
-# Keep TLS enabled; macOS .app.tar.gz support does not depend on this feature.
-tauri-plugin-updater = { version = "2.10.1", default-features = false, features = ["rustls-tls"] }
 
 [target.'cfg(windows)'.dependencies]
 # Used to reach ICoreWebView2Settings3 through the webview's controller
@@ -131,6 +127,9 @@ windows = { version = "0.61.3", features = [
   "Win32_Foundation",
   "Win32_Graphics_Gdi",
   "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Accessibility",
+  "Win32_UI_Controls",
+  "Win32_UI_Input_KeyboardAndMouse",
 ] }
 winreg = "0.55"
 
