@@ -609,7 +609,8 @@ jobs:
         run: |
           set -euo pipefail
           base="src-tauri/target/${HANDY_BUILD_TARGET}/${HANDY_BUILD_PROFILE}/bundle"
-          app="$base/macos/Handy.app"
+          app=$(find "$base/macos" -maxdepth 1 -name '*.app' -print -quit)
+          test -n "$app"
           executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Contents/Info.plist")
           binary="$app/Contents/MacOS/$executable"
           case "$HANDY_BUILD_TARGET" in
