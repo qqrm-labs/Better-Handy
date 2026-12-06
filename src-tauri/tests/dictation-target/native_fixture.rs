@@ -17,9 +17,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GetForegroundWindow, GetMessageW, GetWindowLongPtrW, PeekMessageW, PostThreadMessageW,
     RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
-    UnregisterClassW, ES_AUTOHSCROLL, GWLP_USERDATA, GWLP_WNDPROC, MSG, PM_REMOVE, SW_SHOW,
-    WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYDOWN, WM_PASTE,
-    WM_SETTEXT, WNDCLASSW, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
+    TranslateMessage, UnregisterClassW, ES_AUTOHSCROLL, GWLP_USERDATA, GWLP_WNDPROC, MSG,
+    PM_REMOVE, SW_SHOW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_GETTEXT, WM_GETTEXTLENGTH,
+    WM_KEYDOWN, WM_PASTE, WM_SETTEXT, WNDCLASSW, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_TABSTOP,
+    WS_VISIBLE,
 };
 
 const WAKE: u32 = WM_APP + 0x71;
@@ -40,6 +41,8 @@ pub(crate) enum Action {
     ReadB,
     #[allow(dead_code)]
     Diagnostics,
+    #[allow(dead_code)]
+    PasteA,
     DestroyA,
     Stop,
 }
@@ -164,7 +167,10 @@ fn focus(top: HWND, edit: HWND) {
         let _ = unsafe { SetFocus(Some(edit)) };
         let mut message = MSG::default();
         while unsafe { PeekMessageW(&mut message, None, 0, 0, PM_REMOVE) }.as_bool() {
-            unsafe { DispatchMessageW(&message) };
+            unsafe {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
         }
         if unsafe { GetForegroundWindow() } == top && unsafe { GetFocus() } == edit {
             return;
@@ -287,7 +293,10 @@ fn fixture_thread(receiver: mpsc::Receiver<Request>, ready: mpsc::Sender<u32>) {
     ready.send(unsafe { GetCurrentThreadId() }).unwrap();
     let mut message = MSG::default();
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
-        unsafe { DispatchMessageW(&message) };
+        unsafe {
+            let _ = TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
         while let Ok(request) = receiver.try_recv() {
             let response = match request.action {
                 Action::FocusA(start, end) => {
@@ -326,6 +335,12 @@ fn fixture_thread(receiver: mpsc::Receiver<Request>, ready: mpsc::Sender<u32>) {
                     PASTE_COUNT.load(Ordering::Acquire),
                     SUBMIT_COUNT.load(Ordering::Acquire),
                 ),
+                Action::PasteA => {
+                    unsafe {
+                        SendMessageW(edit_a, WM_PASTE, Some(WPARAM(0)), Some(LPARAM(0)));
+                    }
+                    read_value(edit_a)
+                }
                 Action::DestroyA => {
                     unsafe { DestroyWindow(edit_a) }.unwrap();
                     String::new()

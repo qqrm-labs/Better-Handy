@@ -63,7 +63,11 @@ fn production_ctrl_v_and_ctrl_enter_insert_and_submit() {
     wait_until_with_diagnostics(
         "real Ctrl+V text",
         || fixture.call(Action::ReadA) == "before dictation after",
-        || native_diagnostics(&fixture, &target),
+        || {
+            let native = native_diagnostics(&fixture, &target);
+            let direct = fixture.call(Action::PasteA);
+            format!("{native}; direct_wm_paste_text={direct:?}")
+        },
     );
     wait_until_with_diagnostics(
         "real Ctrl+Enter",
