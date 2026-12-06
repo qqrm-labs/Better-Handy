@@ -38,6 +38,7 @@ pub(crate) enum Action {
     ReadA,
     ReadOther,
     ReadB,
+    #[allow(dead_code)]
     Diagnostics,
     DestroyA,
     Stop,

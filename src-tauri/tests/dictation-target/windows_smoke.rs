@@ -21,6 +21,15 @@ fn wait_until(description: &str, mut check: impl FnMut() -> bool) {
     wait_until_with_diagnostics(description, &mut check, String::new);
 }
 
+fn native_diagnostics(fixture: &Fixture, target: &TargetSnapshot) -> String {
+    format!(
+        "target_current={}; clipboard={:?}; {}",
+        target.is_current(),
+        clipboard::read_text(),
+        fixture.call(Action::Diagnostics)
+    )
+}
+
 fn wait_until_with_diagnostics(
     description: &str,
     mut check: impl FnMut() -> bool,
@@ -54,16 +63,13 @@ fn production_ctrl_v_and_ctrl_enter_insert_and_submit() {
     wait_until_with_diagnostics(
         "real Ctrl+V text",
         || fixture.call(Action::ReadA) == "before dictation after",
-        || {
-            format!(
-                "target_current={}; clipboard={:?}; {}",
-                target.is_current(),
-                clipboard::read_text(),
-                fixture.call(Action::Diagnostics)
-            )
-        },
+        || native_diagnostics(&fixture, &target),
     );
-    wait_until("real Ctrl+Enter", || fixture.submit_count() == 1);
+    wait_until_with_diagnostics(
+        "real Ctrl+Enter",
+        || fixture.submit_count() == 1,
+        || native_diagnostics(&fixture, &target),
+    );
     assert_eq!(fixture.call(Action::ReadOther), "untouched sibling");
     assert_eq!(fixture.call(Action::ReadB), "untouched B");
 }
@@ -74,6 +80,7 @@ fn reliable_paste_insert_and_submit_matches_current_settings() {
     let fixture = Fixture::start();
     fixture.call(Action::FocusA(7, 7));
     let target = TargetSnapshot::capture().unwrap();
+    let diagnostic_target = target.clone();
     let app = AppHandle::new();
     let mut enigo = enigo::Enigo::new(&enigo::Settings::default()).unwrap();
     paste_tx::try_reliable_paste(
@@ -90,10 +97,16 @@ fn reliable_paste_insert_and_submit_matches_current_settings() {
         },
     )
     .unwrap();
-    wait_until("reliable paste text", || {
-        fixture.call(Action::ReadA) == "before dictation after"
-    });
-    wait_until("reliable Ctrl+Enter", || fixture.submit_count() == 1);
+    wait_until_with_diagnostics(
+        "reliable paste text",
+        || fixture.call(Action::ReadA) == "before dictation after",
+        || native_diagnostics(&fixture, &diagnostic_target),
+    );
+    wait_until_with_diagnostics(
+        "reliable Ctrl+Enter",
+        || fixture.submit_count() == 1,
+        || native_diagnostics(&fixture, &diagnostic_target),
+    );
     assert_eq!(clipboard::read_text(), "dictation ");
     assert_eq!(fixture.call(Action::ReadOther), "untouched sibling");
 }
@@ -245,6 +258,7 @@ fn windows_terminal_receives_reliable_paste_and_submit() {
     let _com = ComApartment::enter();
     let terminal = Terminal::launch();
     let target = TargetSnapshot::capture().unwrap();
+    let diagnostic_target = target.clone();
     let app = AppHandle::new();
     let mut enigo = enigo::Enigo::new(&enigo::Settings::default()).unwrap();
     paste_tx::try_reliable_paste(
@@ -263,14 +277,32 @@ fn windows_terminal_receives_reliable_paste_and_submit() {
     .unwrap();
     let automation: IUIAutomation =
         unsafe { CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER) }.unwrap();
-    wait_until("terminal paste", || {
-        terminal.text(&automation).contains("better-handy-smoke")
-    });
-    wait_until("terminal Ctrl+Enter execution", || {
-        terminal
-            .text(&automation)
-            .matches("BETTER_HANDY_SUBMITTED")
-            .count()
-            >= 2
-    });
+    wait_until_with_diagnostics(
+        "terminal paste",
+        || terminal.text(&automation).contains("better-handy-smoke"),
+        || {
+            format!(
+                "target_current={}; terminal_text={:?}",
+                diagnostic_target.is_current(),
+                terminal.text(&automation)
+            )
+        },
+    );
+    wait_until_with_diagnostics(
+        "terminal Ctrl+Enter execution",
+        || {
+            terminal
+                .text(&automation)
+                .matches("BETTER_HANDY_SUBMITTED")
+                .count()
+                >= 2
+        },
+        || {
+            format!(
+                "target_current={}; terminal_text={:?}",
+                diagnostic_target.is_current(),
+                terminal.text(&automation)
+            )
+        },
+    );
 }
