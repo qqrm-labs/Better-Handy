@@ -219,7 +219,7 @@
         "recordingStart": "At recording start",
         "recordingEnd": "At recording end",
         "notifyLabel": "Notify when insertion is unavailable",
-        "notifyDescription": "Show a notification if the application closed, the field changed or it does not support safe insertion. The full transcription stays in the clipboard."
+        "notifyDescription": "Show a notification if the original application closed or its window or input field changed. The full transcription stays in the clipboard."
       },
       "recordingReminders": {
         "title": "Forgotten recording reminders",
@@ -749,11 +749,9 @@
     "deliveryFallbackTitle": "Text saved to clipboard",
     "deliveryFallbackBody": "Could not insert into the selected field. Paste the text when you are ready.",
     "targetUnavailable": "The original application or input field is no longer available.",
-    "targetChanged": "The original field or its text changed.",
-    "targetUnsupported": "This field does not support safe insertion.",
+    "targetChanged": "The original window or input field changed.",
     "clipboardErrorTitle": "Could not copy text",
     "clipboardErrorBody": "The clipboard is unavailable. Handy did not paste or submit the text.",
-    "deliveryUncertainBody": "The insertion could not be confirmed. The text is also in the clipboard. Check the field before pasting again.",
     "autoSubmitSkippedTitle": "Text inserted",
     "autoSubmitSkippedBody": "Automatic submission was skipped because focus changed or a modifier key is still held."
   }

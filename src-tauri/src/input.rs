@@ -1,4 +1,5 @@
-use enigo::{Enigo, Key, Keyboard, Mouse, Settings};
+use crate::settings::AutoSubmitKey;
+use enigo::{Direction, Enigo, Key, Keyboard, Mouse, Settings};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
@@ -164,6 +165,33 @@ pub fn get_cursor_position(app_handle: &AppHandle) -> Option<(i32, i32)> {
     let enigo_state = app_handle.try_state::<EnigoState>()?;
     let enigo = enigo_state.0.lock().ok()?;
     enigo.location().ok()
+}
+
+pub fn send_return_key(enigo: &mut Enigo, key_type: AutoSubmitKey) -> Result<(), String> {
+    let modifier = match key_type {
+        AutoSubmitKey::Enter => None,
+        AutoSubmitKey::CtrlEnter => Some(Key::Control),
+        AutoSubmitKey::CmdEnter => Some(Key::Meta),
+    };
+    if let Some(modifier) = modifier {
+        enigo
+            .key(modifier, Direction::Press)
+            .map_err(|error| format!("Failed to press submit modifier: {error}"))?;
+    }
+    let result = (|| {
+        enigo
+            .key(Key::Return, Direction::Press)
+            .map_err(|error| format!("Failed to press Return key: {error}"))?;
+        enigo
+            .key(Key::Return, Direction::Release)
+            .map_err(|error| format!("Failed to release Return key: {error}"))
+    })();
+    if let Some(modifier) = modifier {
+        enigo
+            .key(modifier, Direction::Release)
+            .map_err(|error| format!("Failed to release submit modifier: {error}"))?;
+    }
+    result
 }
 
 /// Sends a Ctrl+V or Cmd+V paste command using platform-specific virtual key codes.

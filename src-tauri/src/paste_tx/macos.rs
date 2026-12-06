@@ -24,9 +24,8 @@ use objc2_foundation::{NSArray, NSInteger, NSObject, NSString};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_clipboard_manager::ClipboardExt;
 
-use super::{evaluate, send_chord, TxState, WaitDecision};
-use crate::clipboard::send_return_key;
-use crate::input::EnigoState;
+use super::{evaluate, send_chord, ReliablePasteOptions, TxState, WaitDecision};
+use crate::input::{send_return_key, EnigoState};
 use crate::settings::{AutoSubmitKey, ClipboardHandling, PasteMethod};
 
 /// Concealment marker types declared alongside the text so that well-behaved
@@ -258,10 +257,15 @@ pub(super) fn run(
     app_handle: &AppHandle,
     paste_method: &PasteMethod,
     enigo: &mut enigo::Enigo,
-    auto_submit: bool,
-    auto_submit_key: AutoSubmitKey,
-    clipboard_handling: ClipboardHandling,
+    options: ReliablePasteOptions,
 ) -> Result<(), String> {
+    let ReliablePasteOptions {
+        auto_submit,
+        auto_submit_key,
+        clipboard_handling,
+        target: _,
+        notify_delivery_failure: _,
+    } = options;
     // Settle any previous transaction first so the snapshot below captures the
     // user's original clipboard, not the previous transcript.
     flush_pending(app_handle, enigo);

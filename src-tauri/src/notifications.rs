@@ -17,8 +17,6 @@ const HEIGHT: f64 = 170.0;
 pub enum DeliveryFailureReason {
     Unavailable,
     Changed,
-    Unsupported,
-    Uncertain,
 }
 
 #[derive(Clone, Serialize)]

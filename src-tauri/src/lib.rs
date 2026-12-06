@@ -9,7 +9,6 @@ pub mod cli;
 mod clipboard;
 mod commands;
 mod dictation_output;
-#[cfg(windows)]
 mod dictation_target;
 mod helpers;
 mod input;

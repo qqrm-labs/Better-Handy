@@ -1,5 +1,5 @@
 use crate::dictation_target::{TargetCapture, TargetError, TargetSnapshot};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::sync::{Mutex, MutexGuard};
@@ -9,28 +9,31 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::Controls::{EM_REPLACESEL, EM_SETSEL};
-use windows::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+use windows::Win32::UI::Controls::EM_SETSEL;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetFocus, GetKeyState, SetFocus, VK_CONTROL, VK_RETURN,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
-    GetMessageW, GetWindowLongW, PeekMessageW, PostThreadMessageW, RegisterClassW, SendMessageW,
-    SetForegroundWindow, SetWindowLongW, ShowWindow, UnregisterClassW, ES_AUTOHSCROLL, ES_PASSWORD,
-    ES_READONLY, GWL_STYLE, MSG, PM_REMOVE, SW_SHOW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP,
-    WM_GETTEXT, WM_GETTEXTLENGTH, WM_SETTEXT, WNDCLASSW, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_TABSTOP,
-    WS_VISIBLE,
+    CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+    GetForegroundWindow, GetMessageW, GetWindowLongPtrW, PeekMessageW, PostThreadMessageW,
+    RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
+    UnregisterClassW, ES_AUTOHSCROLL, GWLP_USERDATA, GWLP_WNDPROC, MSG, PM_REMOVE, SW_SHOW,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_GETTEXT, WM_GETTEXTLENGTH, WM_KEYDOWN, WM_SETTEXT,
+    WNDCLASSW, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
 };
 
 const WAKE: u32 = WM_APP + 0x71;
 const WAIT: Duration = Duration::from_secs(10);
 static FIXTURE_LOCK: Mutex<()> = Mutex::new(());
+static SUBMIT_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) enum Action {
     FocusA(usize, usize),
+    FocusOtherField,
     FocusB,
     SetA(String),
-    ReplaceA(String),
-    ProtectA(i32),
     ReadA,
+    ReadOther,
     ReadB,
     DestroyA,
     Stop,
@@ -51,6 +54,7 @@ pub(crate) struct Fixture {
 impl Fixture {
     pub(crate) fn start() -> Self {
         let serial = FIXTURE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        SUBMIT_COUNT.store(0, Ordering::Release);
         let (sender, receiver) = mpsc::channel();
         let (ready, result) = mpsc::channel();
         let worker = thread::spawn(move || fixture_thread(receiver, ready));
@@ -67,6 +71,11 @@ impl Fixture {
         self.sender.send(Request { action, reply }).unwrap();
         unsafe { PostThreadMessageW(self.thread_id, WAKE, WPARAM(0), LPARAM(0)) }.unwrap();
         result.recv_timeout(WAIT).expect("fixture operation")
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn submit_count(&self) -> usize {
+        SUBMIT_COUNT.load(Ordering::Acquire)
     }
 }
 
@@ -86,8 +95,6 @@ impl Drop for Fixture {
         }
         if let Some(worker) = self.worker.take() {
             if let Err(error) = worker.join() {
-                // Preserve the original setup/assertion failure instead of
-                // aborting the whole harness with a second panic in Drop.
                 if !thread::panicking() {
                     std::panic::resume_unwind(error);
                 }
@@ -156,11 +163,37 @@ fn focus(top: HWND, edit: HWND) {
         }
         assert!(
             Instant::now() < deadline,
-            "fixture could not acquire real foreground/focus: expected {top:?}/{edit:?}, actual {:?}/{:?}",
-            unsafe { GetForegroundWindow() },
-            unsafe { GetFocus() }
+            "fixture could not acquire real foreground/focus"
         );
         thread::sleep(Duration::from_millis(25));
+    }
+}
+
+unsafe extern "system" fn edit_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if message == WM_KEYDOWN
+        && wparam.0 == VK_RETURN.0 as usize
+        && unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0
+    {
+        SUBMIT_COUNT.fetch_add(1, Ordering::AcqRel);
+        return LRESULT(0);
+    }
+    let previous = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) };
+    let previous: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT =
+        unsafe { std::mem::transmute(previous) };
+    unsafe { CallWindowProcW(Some(previous), hwnd, message, wparam, lparam) }
+}
+
+fn subclass_edit(hwnd: HWND) {
+    unsafe {
+        let previous =
+            SetWindowLongPtrW(hwnd, GWLP_WNDPROC, edit_proc as *const () as usize as isize);
+        assert_ne!(previous, 0, "failed to subclass fixture edit");
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, previous);
     }
 }
 
@@ -191,8 +224,8 @@ fn fixture_thread(receiver: mpsc::Receiver<Request>, ready: mpsc::Sender<u32>) {
                 WS_OVERLAPPEDWINDOW | if visible { WS_VISIBLE } else { WINDOW_STYLE(0) },
                 100,
                 100,
-                360,
-                180,
+                500,
+                240,
                 None,
                 None,
                 Some(instance),
@@ -208,7 +241,7 @@ fn fixture_thread(receiver: mpsc::Receiver<Request>, ready: mpsc::Sender<u32>) {
         top_b,
         instance,
     };
-    let make_edit = |parent: HWND| {
+    let make_edit = |parent: HWND, y: i32| {
         unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE(0),
@@ -216,9 +249,9 @@ fn fixture_thread(receiver: mpsc::Receiver<Request>, ready: mpsc::Sender<u32>) {
                 w!(""),
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
                 10,
-                10,
-                300,
-                80,
+                y,
+                450,
+                50,
                 Some(parent),
                 None,
                 Some(instance),
@@ -227,9 +260,14 @@ fn fixture_thread(receiver: mpsc::Receiver<Request>, ready: mpsc::Sender<u32>) {
         }
         .unwrap()
     };
-    let edit_a = make_edit(top_a);
-    let edit_b = make_edit(top_b);
+    let edit_a = make_edit(top_a, 10);
+    let other_field = make_edit(top_a, 80);
+    let edit_b = make_edit(top_b, 10);
+    for edit in [edit_a, other_field, edit_b] {
+        subclass_edit(edit);
+    }
     set_value(edit_a, "before after");
+    set_value(other_field, "untouched sibling");
     set_value(edit_b, "untouched B");
     ready.send(unsafe { GetCurrentThreadId() }).unwrap();
     let mut message = MSG::default();
@@ -249,6 +287,10 @@ fn fixture_thread(receiver: mpsc::Receiver<Request>, ready: mpsc::Sender<u32>) {
                     };
                     String::new()
                 }
+                Action::FocusOtherField => {
+                    focus(top_a, other_field);
+                    String::new()
+                }
                 Action::FocusB => {
                     focus(top_b, edit_b);
                     String::new()
@@ -257,30 +299,8 @@ fn fixture_thread(receiver: mpsc::Receiver<Request>, ready: mpsc::Sender<u32>) {
                     set_value(edit_a, &value);
                     String::new()
                 }
-                Action::ReplaceA(value) => {
-                    let text = wide(&value);
-                    unsafe {
-                        SendMessageW(
-                            edit_a,
-                            EM_REPLACESEL,
-                            Some(WPARAM(1)),
-                            Some(LPARAM(text.as_ptr() as isize)),
-                        )
-                    };
-                    String::new()
-                }
-                Action::ProtectA(flag) => {
-                    let style = unsafe { GetWindowLongW(edit_a, GWL_STYLE) };
-                    unsafe {
-                        SetWindowLongW(
-                            edit_a,
-                            GWL_STYLE,
-                            (style & !(ES_READONLY | ES_PASSWORD)) | flag,
-                        )
-                    };
-                    String::new()
-                }
                 Action::ReadA => read_value(edit_a),
+                Action::ReadOther => read_value(other_field),
                 Action::ReadB => read_value(edit_b),
                 Action::DestroyA => {
                     unsafe { DestroyWindow(edit_a) }.unwrap();
@@ -298,178 +318,45 @@ fn fixture_thread(receiver: mpsc::Receiver<Request>, ready: mpsc::Sender<u32>) {
 
 #[test]
 #[ignore = "requires a Windows desktop; run explicitly in the Windows safety job"]
-fn native_control_lifecycle_fixture() {
+fn unchanged_focus_ignores_text_capabilities_and_caret() {
     let fixture = Fixture::start();
     fixture.call(Action::FocusA(7, 7));
-    let mut target = TargetSnapshot::capture().expect("capture real edit A");
+    let target = TargetSnapshot::capture().expect("capture real edit A");
+    fixture.call(Action::SetA("application changed this".into()));
+    fixture.call(Action::FocusA(2, 2));
+    assert!(target.is_current());
+}
+
+#[test]
+#[ignore = "requires a Windows desktop; run explicitly in the Windows safety job"]
+fn sibling_field_and_other_window_invalidate_target() {
+    let fixture = Fixture::start();
+    fixture.call(Action::FocusA(7, 7));
+    let target = TargetSnapshot::capture().expect("capture real edit A");
+    fixture.call(Action::FocusOtherField);
+    assert!(!target.is_current());
+
+    fixture.call(Action::FocusA(7, 7));
+    let target = TargetSnapshot::capture().expect("capture edit A again");
     fixture.call(Action::FocusB);
-    assert!(
-        target
-            .insert("dictation ")
-            .expect("background insertion")
-            .verified
-    );
-    assert_eq!(fixture.call(Action::ReadA), "before dictation after");
+    assert!(!target.is_current());
+    assert_eq!(fixture.call(Action::ReadOther), "untouched sibling");
     assert_eq!(fixture.call(Action::ReadB), "untouched B");
-    assert!(!target.is_focused_target().unwrap());
-    assert_eq!(target.insert("duplicate"), Err(TargetError::AlreadyUsed));
+}
 
-    fixture.call(Action::FocusA(17, 17));
-    assert!(
-        !target.is_focused_target().unwrap(),
-        "background insertion cannot arm auto-submit"
-    );
+#[test]
+#[ignore = "requires a Windows desktop; run explicitly in the Windows safety job"]
+fn destroyed_or_cancelled_target_is_not_current() {
+    let fixture = Fixture::start();
     fixture.call(Action::FocusA(0, 0));
-    assert!(
-        !target.is_focused_target().unwrap(),
-        "moved caret must block submit"
-    );
-    drop(target);
+    let active = Arc::new(AtomicBool::new(true));
+    let target = TargetCapture::begin().resolve(active.clone()).unwrap();
+    active.store(false, Ordering::Release);
+    assert!(!target.is_current());
 
     fixture.call(Action::FocusA(0, 0));
-    let mut target = TargetSnapshot::capture().unwrap();
-    assert_eq!(
-        target.insert_if_active("cancelled", Arc::new(AtomicBool::new(false))),
-        Err(TargetError::Unavailable)
-    );
-    assert_eq!(fixture.call(Action::ReadA), "before dictation after");
-    drop(target);
-
-    fixture.call(Action::SetA("new document".into()));
-    fixture.call(Action::FocusA(0, 3));
-    let mut target = TargetSnapshot::capture().expect("selection capture");
-    assert!(target.insert("replacement").unwrap().verified);
-    assert_eq!(fixture.call(Action::ReadA), "replacement document");
-    drop(target);
-
-    fixture.call(Action::FocusA(0, 0));
-    let mut target = TargetSnapshot::capture().unwrap();
-    fixture.call(Action::SetA("changed by the application".into()));
-    assert_eq!(target.insert("dictation"), Err(TargetError::Changed));
-    assert_eq!(fixture.call(Action::ReadA), "changed by the application");
-    drop(target);
-
-    fixture.call(Action::ProtectA(ES_READONLY));
-    assert!(matches!(
-        TargetSnapshot::capture(),
-        Err(TargetError::Protected)
-    ));
-    fixture.call(Action::ProtectA(ES_PASSWORD));
-    assert!(matches!(
-        TargetSnapshot::capture(),
-        Err(TargetError::Protected)
-    ));
-    fixture.call(Action::ProtectA(0));
-
-    fixture.call(Action::FocusA(0, 0));
-    let mut target = TargetSnapshot::capture().unwrap();
+    let target = TargetSnapshot::capture().unwrap();
     fixture.call(Action::DestroyA);
     fixture.call(Action::FocusB);
-    assert_eq!(
-        target.insert("must not go to B"),
-        Err(TargetError::Unavailable)
-    );
-    assert_eq!(fixture.call(Action::ReadB), "untouched B");
-}
-
-#[test]
-#[ignore = "requires a Windows desktop; run explicitly in the Windows safety job"]
-fn foreground_readback_fixture() {
-    let fixture = Fixture::start();
-    fixture.call(Action::SetA("prefix suffix".into()));
-    fixture.call(Action::FocusA(7, 7));
-    // Force only capability selection, not the provider or the delivery code:
-    // all reads still go through the real Edit control's UIA TextPattern. This
-    // does not claim that a particular browser's contenteditable was tested.
-    let mut target = TargetSnapshot::capture_foreground_for_test().unwrap();
-    assert!(target.requires_foreground_paste());
-    let active = Arc::new(AtomicBool::new(true));
-    target
-        .prepare_foreground_insert("insert ", active.clone())
-        .unwrap();
-    assert!(target.foreground_insert_is_ready().unwrap());
-    fixture.call(Action::FocusB);
-    assert!(!target.foreground_insert_is_ready().unwrap());
-    fixture.call(Action::FocusA(8, 8));
-    assert!(
-        !target.foreground_insert_is_ready().unwrap(),
-        "changed caret blocks paste"
-    );
-    fixture.call(Action::FocusA(7, 7));
-    assert!(target.foreground_insert_is_ready().unwrap());
-
-    // Simulate an already-issued paste being processed asynchronously by the
-    // target's event loop. Confirmation must wait for readback, never re-paste.
-    let sender = fixture.sender.clone();
-    let thread_id = fixture.thread_id;
-    let delayed_input = thread::spawn(move || {
-        thread::sleep(Duration::from_millis(150));
-        let (reply, result) = mpsc::channel();
-        sender
-            .send(Request {
-                action: Action::ReplaceA("insert ".into()),
-                reply,
-            })
-            .unwrap();
-        unsafe { PostThreadMessageW(thread_id, WAKE, WPARAM(0), LPARAM(0)) }.unwrap();
-        result.recv_timeout(WAIT).unwrap();
-    });
-    assert!(target.confirm_foreground_insert().unwrap().verified);
-    delayed_input.join().unwrap();
-    assert_eq!(fixture.call(Action::ReadA), "prefix insert suffix");
-    assert_eq!(fixture.call(Action::ReadB), "untouched B");
-    assert!(target.is_focused_target().unwrap());
-    assert_eq!(
-        target.confirm_foreground_insert(),
-        Err(TargetError::AlreadyUsed)
-    );
-    drop(target);
-
-    fixture.call(Action::SetA("unchanged".into()));
-    fixture.call(Action::FocusA(9, 9));
-    let mut target = TargetSnapshot::capture_foreground_for_test().unwrap();
-    target
-        .prepare_foreground_insert(" tail", active.clone())
-        .unwrap();
-    active.store(false, std::sync::atomic::Ordering::Release);
-    assert!(!target.foreground_insert_is_ready().unwrap());
-    assert_eq!(fixture.call(Action::ReadA), "unchanged");
-    drop(target);
-
-    fixture.call(Action::FocusA(9, 9));
-    let mut target = TargetSnapshot::capture_foreground_for_test().unwrap();
-    target
-        .prepare_foreground_insert(" tail", Arc::new(AtomicBool::new(true)))
-        .unwrap();
-    fixture.call(Action::SetA("application changed this".into()));
-    assert_eq!(
-        target.confirm_foreground_insert(),
-        Err(TargetError::Uncertain)
-    );
-    assert_eq!(fixture.call(Action::ReadA), "application changed this");
-}
-
-#[test]
-#[ignore = "requires a Windows desktop; run explicitly in the Windows safety job"]
-fn deferred_capture_fixture() {
-    let fixture = Fixture::start();
-    fixture.call(Action::FocusA(7, 7));
-    let (entered, acquisition_started) = mpsc::channel();
-    let (release, acquisition_release) = mpsc::channel();
-    let started = std::time::Instant::now();
-    let capture = TargetCapture::begin_blocked_for_test(entered, acquisition_release);
-    assert!(
-        started.elapsed() < Duration::from_millis(200),
-        "begin must not wait for provider acquisition"
-    );
-    acquisition_started.recv_timeout(WAIT).unwrap();
-    release.send(()).unwrap();
-    // Real UIA acquisition completes in the background while ASR is represented
-    // by a longer wait. An already-ready result must survive its old deadline.
-    thread::sleep(Duration::from_millis(4100));
-    let mut target = capture
-        .resolve()
-        .expect("completed capture survives long ASR");
-    assert!(target.insert("dictation ").unwrap().verified);
-    assert_eq!(fixture.call(Action::ReadA), "before dictation after");
+    assert_eq!(target.validate(), Err(TargetError::Changed));
 }

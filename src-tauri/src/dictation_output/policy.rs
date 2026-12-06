@@ -35,39 +35,13 @@ impl<T> RecordingTarget<T> {
     }
 }
 
-/// Keys pressed in an accepted prefix of a synthetic batch that still need
-/// releasing. A failed batch must never replay its command key.
-pub fn keys_to_release(events: &[(u16, bool)], accepted: usize) -> Vec<u16> {
-    let mut held = Vec::new();
-    for &(key, released) in events.iter().take(accepted) {
-        if released {
-            held.retain(|held| *held != key);
-        } else if !held.contains(&key) {
-            held.push(key);
-        }
-    }
-    held.reverse();
-    held
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::Cell;
 
     #[test]
-    fn partial_shortcut_batch_only_releases_keys_actually_left_down() {
-        let events = [(17, false), (13, false), (13, true), (17, true)];
-        assert_eq!(keys_to_release(&events, 0), Vec::<u16>::new());
-        assert_eq!(keys_to_release(&events, 1), vec![17]);
-        assert_eq!(keys_to_release(&events, 2), vec![13, 17]);
-        assert_eq!(keys_to_release(&events, 3), vec![17]);
-        assert_eq!(keys_to_release(&events, 4), Vec::<u16>::new());
-        assert_eq!(keys_to_release(&events, usize::MAX), Vec::<u16>::new());
-    }
-
-    #[test]
-    fn start_destination_preserves_field_and_selection_together() {
+    fn start_destination_preserves_the_original_field() {
         let focus = Cell::new((1, 4, 7));
         let session = RecordingTarget::begin(CaptureMoment::Start, || focus.get());
         focus.set((2, 8, 8));

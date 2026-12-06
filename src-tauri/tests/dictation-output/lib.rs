@@ -43,9 +43,6 @@ struct FixtureState {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Effects {
     pub clipboard_writes: Vec<String>,
-    pub guarded_prepares: Vec<(String, bool)>,
-    pub guarded_restores: usize,
-    pub clipboard_was_replaced: bool,
     pub paste_calls: Vec<String>,
     pub notices: Vec<String>,
     pub fail_clipboard: bool,
@@ -139,44 +136,19 @@ pub mod clipboard {
         Ok(())
     }
 
-    pub struct GuardedClipboard {
-        restore: bool,
+    pub fn paste_with_target(
+        text: String,
         app: AppHandle,
-    }
-
-    pub fn prepare_guarded_paste_clipboard(
-        app: &AppHandle,
-        text: &str,
-        restore: bool,
-    ) -> Result<GuardedClipboard, String> {
-        write_text_to_clipboard(app, text)?;
+        _target: Option<crate::dictation_target::TargetSnapshot>,
+        _notify_delivery_failure: bool,
+    ) -> Result<(), String> {
         app.0
             .effects
             .lock()
             .expect("fixture effects")
-            .guarded_prepares
-            .push((text.into(), restore));
-        Ok(GuardedClipboard {
-            restore,
-            app: app.clone(),
-        })
-    }
-
-    impl GuardedClipboard {
-        pub fn is_current(&self) -> bool {
-            !self.app.effects().clipboard_was_replaced
-        }
-
-        pub fn restore_after_verified_paste(self, app: &AppHandle) -> Result<(), String> {
-            if self.restore && self.is_current() {
-                app.0
-                    .effects
-                    .lock()
-                    .expect("fixture effects")
-                    .guarded_restores += 1;
-            }
-            Ok(())
-        }
+            .paste_calls
+            .push(text);
+        Ok(())
     }
 }
 
@@ -200,8 +172,6 @@ pub mod notifications {
     pub enum DeliveryFailureReason {
         Unavailable,
         Changed,
-        Unsupported,
-        Uncertain,
     }
     pub fn show_clipboard_error(app: &AppHandle) {
         record(app, "clipboard_error".into());

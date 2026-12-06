@@ -16,7 +16,7 @@ type Notice = (
   | { kind: "recording"; elapsed_seconds: number }
   | {
       kind: "delivery_fallback";
-      reason: "unavailable" | "changed" | "unsupported" | "uncertain";
+      reason: "unavailable" | "changed";
     }
   | { kind: "clipboard_error" }
   | { kind: "auto_submit_skipped" }
@@ -25,7 +25,6 @@ type Notice = (
 const reasons = {
   unavailable: "notifications.targetUnavailable",
   changed: "notifications.targetChanged",
-  unsupported: "notifications.targetUnsupported",
 } as const;
 
 function Notification() {
@@ -80,8 +79,6 @@ function Notification() {
     body = t("notifications.clipboardErrorBody");
   } else if (notice.kind === "auto_submit_skipped") {
     body = t("notifications.autoSubmitSkippedBody");
-  } else if (notice.reason === "uncertain") {
-    body = t("notifications.deliveryUncertainBody");
   } else {
     body = `${t(reasons[notice.reason])} ${t("notifications.deliveryFallbackBody")}`;
   }

@@ -1,8 +1,9 @@
+use crate::dictation_target::TargetSnapshot;
 use crate::input::{self, EnigoState};
 #[cfg(target_os = "linux")]
 use crate::settings::TypingTool;
-use crate::settings::{get_settings, AutoSubmitKey, ClipboardHandling, PasteMethod};
-use enigo::{Direction, Enigo, Key, Keyboard};
+use crate::settings::{get_settings, ClipboardHandling, PasteMethod};
+use enigo::Enigo;
 use log::info;
 use std::process::Command;
 #[cfg(target_os = "linux")]
@@ -41,66 +42,6 @@ pub(crate) fn write_text_to_clipboard(app_handle: &AppHandle, text: &str) -> Res
         .map_err(|e| format!("Failed to write to clipboard: {}", e))
 }
 
-/// A guarded paste restores the old clipboard only after the target confirms
-/// insertion and only while this write still owns the clipboard. Dropping this
-/// value on failure intentionally leaves the complete dictation recoverable.
-#[cfg(windows)]
-pub(crate) struct GuardedClipboard {
-    restore: bool,
-    text: Option<String>,
-    image: Option<tauri::image::Image<'static>>,
-    sequence: u32,
-}
-
-#[cfg(windows)]
-pub(crate) fn prepare_guarded_paste_clipboard(
-    app: &AppHandle,
-    text: &str,
-    restore: bool,
-) -> Result<GuardedClipboard, String> {
-    let clipboard = app.clipboard();
-    let saved_text = if restore {
-        clipboard.read_text().ok()
-    } else {
-        None
-    };
-    let image = if restore && saved_text.is_none() {
-        clipboard.read_image().ok().map(|image| image.to_owned())
-    } else {
-        None
-    };
-    write_text_to_clipboard(app, text)?;
-    Ok(GuardedClipboard {
-        restore,
-        text: saved_text,
-        image,
-        sequence: unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() },
-    })
-}
-
-#[cfg(windows)]
-impl GuardedClipboard {
-    pub(crate) fn is_current(&self) -> bool {
-        (unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() })
-            == self.sequence
-    }
-
-    pub(crate) fn restore_after_verified_paste(self, app: &AppHandle) -> Result<(), String> {
-        if !self.restore || !self.is_current() {
-            return Ok(());
-        }
-        if let Some(text) = self.text {
-            write_text_to_clipboard(app, &text)
-        } else if let Some(image) = self.image {
-            app.clipboard()
-                .write_image(&image)
-                .map_err(|error| error.to_string())
-        } else {
-            app.clipboard().clear().map_err(|error| error.to_string())
-        }
-    }
-}
-
 fn finish_clipboard_paste(
     paste_result: Result<(), String>,
     paste_delay_after_ms: u64,
@@ -118,7 +59,9 @@ fn paste_via_clipboard(
     paste_method: &PasteMethod,
     paste_delay_ms: u64,
     paste_delay_after_ms: u64,
-) -> Result<(), String> {
+    target: Option<&TargetSnapshot>,
+    notify_delivery_failure: bool,
+) -> Result<bool, String> {
     let clipboard = app_handle.clipboard();
     let saved_text = clipboard.read_text().ok().filter(|t| !t.is_empty());
     // Only probe for an image when there is no text to restore. Text is by far the
@@ -134,6 +77,16 @@ fn paste_via_clipboard(
     write_text_to_clipboard(app_handle, text)?;
 
     std::thread::sleep(Duration::from_millis(paste_delay_ms));
+
+    if target.is_some_and(|target| !target.is_current()) {
+        if notify_delivery_failure {
+            crate::notifications::show_delivery_fallback(
+                app_handle,
+                crate::notifications::DeliveryFailureReason::Changed,
+            );
+        }
+        return Ok(false);
+    }
 
     // Capture key injection errors so the original clipboard is restored before
     // propagating them to the caller.
@@ -175,6 +128,7 @@ fn paste_via_clipboard(
             let _ = clipboard.clear();
         }
     })
+    .map(|()| true)
 }
 
 /// Attempts to send a key combination using Linux-native tools.
@@ -784,60 +738,36 @@ fn paste_direct(
     with_enigo(app_handle, |enigo| input::paste_text_direct(enigo, text))
 }
 
-pub(crate) fn send_return_key(enigo: &mut Enigo, key_type: AutoSubmitKey) -> Result<(), String> {
-    match key_type {
-        AutoSubmitKey::Enter => {
-            enigo
-                .key(Key::Return, Direction::Press)
-                .map_err(|e| format!("Failed to press Return key: {}", e))?;
-            enigo
-                .key(Key::Return, Direction::Release)
-                .map_err(|e| format!("Failed to release Return key: {}", e))?;
-        }
-        AutoSubmitKey::CtrlEnter => {
-            enigo
-                .key(Key::Control, Direction::Press)
-                .map_err(|e| format!("Failed to press Control key: {}", e))?;
-            enigo
-                .key(Key::Return, Direction::Press)
-                .map_err(|e| format!("Failed to press Return key: {}", e))?;
-            enigo
-                .key(Key::Return, Direction::Release)
-                .map_err(|e| format!("Failed to release Return key: {}", e))?;
-            enigo
-                .key(Key::Control, Direction::Release)
-                .map_err(|e| format!("Failed to release Control key: {}", e))?;
-        }
-        AutoSubmitKey::CmdEnter => {
-            enigo
-                .key(Key::Meta, Direction::Press)
-                .map_err(|e| format!("Failed to press Meta/Cmd key: {}", e))?;
-            enigo
-                .key(Key::Return, Direction::Press)
-                .map_err(|e| format!("Failed to press Return key: {}", e))?;
-            enigo
-                .key(Key::Return, Direction::Release)
-                .map_err(|e| format!("Failed to release Return key: {}", e))?;
-            enigo
-                .key(Key::Meta, Direction::Release)
-                .map_err(|e| format!("Failed to release Meta/Cmd key: {}", e))?;
-        }
-    }
-
-    Ok(())
-}
-
 fn should_send_auto_submit(auto_submit: bool, paste_method: PasteMethod) -> bool {
     auto_submit && paste_method != PasteMethod::None
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 pub fn paste(text: String, app_handle: AppHandle) -> Result<(), String> {
+    paste_impl(text, app_handle, None, false)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn paste_with_target(
+    text: String,
+    app_handle: AppHandle,
+    target: Option<TargetSnapshot>,
+    notify_delivery_failure: bool,
+) -> Result<(), String> {
+    paste_impl(text, app_handle, target, notify_delivery_failure)
+}
+
+fn paste_impl(
+    text: String,
+    app_handle: AppHandle,
+    target: Option<TargetSnapshot>,
+    notify_delivery_failure: bool,
+) -> Result<(), String> {
     let settings = get_settings(&app_handle);
     let paste_method = settings.paste_method;
     let paste_delay_ms = settings.paste_delay_ms;
     let paste_delay_after_ms = settings.paste_delay_after_ms;
 
-    // Append trailing space if setting is enabled
     let text = if settings.append_trailing_space {
         format!("{} ", text)
     } else {
@@ -849,10 +779,23 @@ pub fn paste(text: String, app_handle: AppHandle) -> Result<(), String> {
         paste_method, paste_delay_ms, paste_delay_after_ms
     );
 
-    // Perform the paste operation
-    match paste_method {
+    if paste_method != PasteMethod::None
+        && target.as_ref().is_some_and(|target| !target.is_current())
+    {
+        write_text_to_clipboard(&app_handle, &text)?;
+        if notify_delivery_failure {
+            crate::notifications::show_delivery_fallback(
+                &app_handle,
+                crate::notifications::DeliveryFailureReason::Changed,
+            );
+        }
+        return Ok(());
+    }
+
+    let pasted = match paste_method {
         PasteMethod::None => {
             info!("PasteMethod::None selected - skipping paste action");
+            false
         }
         PasteMethod::Direct => {
             paste_direct(
@@ -861,13 +804,9 @@ pub fn paste(text: String, app_handle: AppHandle) -> Result<(), String> {
                 #[cfg(target_os = "linux")]
                 settings.typing_tool,
             )?;
+            true
         }
         PasteMethod::CtrlV | PasteMethod::CtrlShiftV | PasteMethod::ShiftInsert => {
-            // Debug-gated receipt-sequenced paste (#502): restore the clipboard
-            // after the target actually reads the transcript, not on a timer.
-            // On success it fully handles the paste (including auto-submit and
-            // clipboard handling) asynchronously; on failure fall through to
-            // the legacy path untouched.
             #[cfg(any(target_os = "macos", target_os = "windows"))]
             if settings.reliable_paste {
                 let reliable_result = with_enigo(&app_handle, |enigo| {
@@ -876,14 +815,21 @@ pub fn paste(text: String, app_handle: AppHandle) -> Result<(), String> {
                         &app_handle,
                         &paste_method,
                         enigo,
-                        settings.auto_submit,
-                        settings.auto_submit_key,
-                        settings.clipboard_handling,
+                        crate::paste_tx::ReliablePasteOptions {
+                            auto_submit: settings.auto_submit,
+                            auto_submit_key: settings.auto_submit_key,
+                            clipboard_handling: settings.clipboard_handling,
+                            target: target.clone(),
+                            notify_delivery_failure,
+                        },
                     )
                 });
                 match reliable_result {
                     Ok(()) => return Ok(()),
                     Err(e) => {
+                        if target.as_ref().is_some_and(|target| !target.is_current()) {
+                            return Ok(());
+                        }
                         log::warn!("Reliable paste unavailable ({e}); falling back to legacy paste")
                     }
                 }
@@ -894,6 +840,8 @@ pub fn paste(text: String, app_handle: AppHandle) -> Result<(), String> {
                 &paste_method,
                 paste_delay_ms,
                 paste_delay_after_ms,
+                target.as_ref(),
+                notify_delivery_failure,
             )?
         }
         PasteMethod::ExternalScript => {
@@ -903,19 +851,23 @@ pub fn paste(text: String, app_handle: AppHandle) -> Result<(), String> {
                 .filter(|p| !p.is_empty())
                 .ok_or("External script path is not configured")?;
             paste_via_external_script(&text, script_path)?;
+            true
         }
-    }
+    };
 
-    if should_send_auto_submit(settings.auto_submit, paste_method) {
+    if pasted && should_send_auto_submit(settings.auto_submit, paste_method) {
         std::thread::sleep(Duration::from_millis(50));
-        if let Err(error) = with_enigo(&app_handle, |enigo| {
-            send_return_key(enigo, settings.auto_submit_key)
+        if target.as_ref().is_some_and(|target| !target.is_current()) {
+            if notify_delivery_failure {
+                crate::notifications::show_auto_submit_skipped(&app_handle);
+            }
+        } else if let Err(error) = with_enigo(&app_handle, |enigo| {
+            input::send_return_key(enigo, settings.auto_submit_key)
         }) {
             log::warn!("Paste succeeded, but auto-submit failed: {error}");
         }
     }
 
-    // After pasting, optionally copy to clipboard based on settings
     if settings.clipboard_handling == ClipboardHandling::CopyToClipboard {
         write_text_to_clipboard(&app_handle, &text)?;
     }

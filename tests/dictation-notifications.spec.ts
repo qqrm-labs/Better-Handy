@@ -61,9 +61,9 @@ for (const [language, strings] of Object.entries({ en, ru })) {
 
     const outcomes = [
       {
-        notice: { kind: "delivery_fallback", reason: "uncertain" },
+        notice: { kind: "delivery_fallback", reason: "changed" },
         title: text.deliveryFallbackTitle,
-        body: text.deliveryUncertainBody,
+        body: `${text.targetChanged} ${text.deliveryFallbackBody}`,
       },
       {
         notice: { kind: "clipboard_error" },

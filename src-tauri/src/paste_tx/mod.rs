@@ -86,6 +86,9 @@ pub(crate) struct TxState {
     pub auto_submit_sent: bool,
     /// First post-injection receipt has been logged.
     pub logged_receipt: bool,
+    /// The captured destination changed; retain the transcript and never submit.
+    #[allow(dead_code)]
+    pub target_changed: bool,
 }
 
 impl TxState {
@@ -99,6 +102,7 @@ impl TxState {
             cancelled: false,
             auto_submit_sent: false,
             logged_receipt: false,
+            target_changed: false,
         }
     }
 
@@ -185,6 +189,15 @@ pub(crate) fn send_chord(
     }
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+pub(crate) struct ReliablePasteOptions {
+    pub auto_submit: bool,
+    pub auto_submit_key: crate::settings::AutoSubmitKey,
+    pub clipboard_handling: crate::settings::ClipboardHandling,
+    pub target: Option<crate::dictation_target::TargetSnapshot>,
+    pub notify_delivery_failure: bool,
+}
+
 /// Attempts the receipt-sequenced paste. Returns `Err` before anything has
 /// been published when the platform transaction cannot start, in which case
 /// the caller should fall back to the legacy paste path. On `Ok`, publishing
@@ -196,19 +209,9 @@ pub(crate) fn try_reliable_paste(
     app_handle: &tauri::AppHandle,
     paste_method: &crate::settings::PasteMethod,
     enigo: &mut enigo::Enigo,
-    auto_submit: bool,
-    auto_submit_key: crate::settings::AutoSubmitKey,
-    clipboard_handling: crate::settings::ClipboardHandling,
+    options: ReliablePasteOptions,
 ) -> Result<(), String> {
-    platform::run(
-        text,
-        app_handle,
-        paste_method,
-        enigo,
-        auto_submit,
-        auto_submit_key,
-        clipboard_handling,
-    )
+    platform::run(text, app_handle, paste_method, enigo, options)
 }
 
 #[cfg(test)]

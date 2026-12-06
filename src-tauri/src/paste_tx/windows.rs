@@ -25,9 +25,8 @@ use windows::Win32::Foundation::{
     SetLastError, ERROR_SUCCESS, HANDLE, HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM,
 };
 
-use super::{evaluate, send_chord, TxState, WaitDecision};
-use crate::clipboard::send_return_key;
-use crate::input::EnigoState;
+use super::{evaluate, send_chord, ReliablePasteOptions, TxState, WaitDecision};
+use crate::input::{send_return_key, EnigoState};
 use crate::settings::{AutoSubmitKey, ClipboardHandling, PasteMethod};
 use windows::Win32::Foundation::GlobalFree;
 use windows::Win32::System::DataExchange::{
@@ -76,6 +75,8 @@ pub(super) struct WinTxShared {
     /// ClipboardHandling::CopyToClipboard — settle by leaving the transcript
     /// on the clipboard as plain text instead of restoring the snapshot.
     preserve_transcript: bool,
+    target: Option<crate::dictation_target::TargetSnapshot>,
+    notify_delivery_failure: bool,
 }
 
 /// The transaction currently holding the clipboard, if any. A new
@@ -90,9 +91,44 @@ unsafe fn shared_ptr(hwnd: HWND) -> *const WinTxShared {
     GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WinTxShared
 }
 
+fn target_is_current(shared: &WinTxShared) -> bool {
+    shared
+        .target
+        .as_ref()
+        .is_none_or(|target| target.is_current())
+}
+
+fn mark_target_changed(shared: &WinTxShared) {
+    let changed = match shared.state.lock() {
+        Ok(mut state) => {
+            if state.target_changed {
+                false
+            } else {
+                state.target_changed = true;
+                state.cancelled = true;
+                true
+            }
+        }
+        Err(_) => false,
+    };
+    if changed {
+        if shared.notify_delivery_failure {
+            crate::notifications::show_delivery_fallback(
+                &shared.app_handle,
+                crate::notifications::DeliveryFailureReason::Changed,
+            );
+        }
+        warn!("[reliable-paste] captured target changed; retaining transcript without submit");
+    }
+}
+
 /// Sends the auto-submit Enter. Uses `try_lock` because the paste caller may
 /// currently hold the enigo lock while waiting for this worker.
 fn send_auto_submit(shared: &WinTxShared) {
+    if !target_is_current(shared) {
+        mark_target_changed(shared);
+        return;
+    }
     {
         let mut st = match shared.state.lock() {
             Ok(st) => st,
@@ -244,7 +280,12 @@ fn flush_pending() {
 /// the concealed promise with plain transcript text, so clipboard history and
 /// managers record it and it survives this transaction's window going away.
 unsafe fn settle_clipboard(shared: &WinTxShared) {
-    if !shared.preserve_transcript {
+    let target_changed = shared
+        .state
+        .lock()
+        .map(|state| state.target_changed)
+        .unwrap_or(false);
+    if !shared.preserve_transcript && !target_changed {
         restore_snapshot(shared);
         return;
     }
@@ -471,7 +512,7 @@ fn on_timer(_hwnd: HWND, shared: &WinTxShared) {
     if let Ok(mut slot) = PENDING.lock() {
         let is_us = slot
             .as_ref()
-            .map(|pending| Arc::as_ptr(pending) as *const WinTxShared == shared as *const _)
+            .map(|pending| std::ptr::eq(Arc::as_ptr(pending), shared))
             .unwrap_or(false);
         if is_us {
             *slot = None;
@@ -576,10 +617,15 @@ pub(super) fn run(
     app_handle: &tauri::AppHandle,
     paste_method: &PasteMethod,
     enigo: &mut enigo::Enigo,
-    auto_submit: bool,
-    auto_submit_key: AutoSubmitKey,
-    clipboard_handling: ClipboardHandling,
+    options: ReliablePasteOptions,
 ) -> Result<(), String> {
+    let ReliablePasteOptions {
+        auto_submit,
+        auto_submit_key,
+        clipboard_handling,
+        target,
+        notify_delivery_failure,
+    } = options;
     let shared = Arc::new(WinTxShared {
         state: Mutex::new(TxState::new()),
         text: text.to_string(),
@@ -590,7 +636,15 @@ pub(super) fn run(
         auto_submit,
         auto_submit_key,
         preserve_transcript: clipboard_handling == ClipboardHandling::CopyToClipboard,
+        target,
+        notify_delivery_failure,
     });
+
+    if !target_is_current(&shared) {
+        crate::clipboard::write_text_to_clipboard(app_handle, text)?;
+        mark_target_changed(&shared);
+        return Ok(());
+    }
 
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let shared_for_pump = shared.clone();
@@ -604,6 +658,10 @@ pub(super) fn run(
         Err(_) => return Err("reliable paste worker died before publishing".to_string()),
     }
     info!("[reliable-paste] published transcript (delayed render)");
+    if !target_is_current(&shared) {
+        mark_target_changed(&shared);
+        return Ok(());
+    }
 
     // Mark injection *before* sending: enigo holds the chord for ~100ms and a
     // fast target may legitimately read while the chord is still held.
