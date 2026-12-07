@@ -88,6 +88,23 @@ impl Fixture {
     pub(crate) fn submit_count(&self) -> usize {
         SUBMIT_COUNT.load(Ordering::Acquire)
     }
+
+    #[allow(dead_code)]
+    pub(crate) fn focus_other_callback(&self) -> impl Fn() + Send + 'static {
+        let sender = self.sender.clone();
+        let thread_id = self.thread_id;
+        move || {
+            let (reply, result) = mpsc::channel();
+            sender
+                .send(Request {
+                    action: Action::FocusOtherField,
+                    reply,
+                })
+                .unwrap();
+            unsafe { PostThreadMessageW(thread_id, WAKE, WPARAM(0), LPARAM(0)) }.unwrap();
+            result.recv_timeout(WAIT).expect("fixture focus change");
+        }
+    }
 }
 
 impl Drop for Fixture {
@@ -364,6 +381,18 @@ fn unchanged_focus_ignores_text_capabilities_and_caret() {
     fixture.call(Action::SetA("application changed this".into()));
     fixture.call(Action::FocusA(2, 2));
     assert!(target.is_current());
+}
+
+#[test]
+#[ignore = "requires a Windows desktop; run explicitly in the Windows safety job"]
+fn same_hwnd_caret_fallback_detects_logical_field_change() {
+    let fixture = Fixture::start();
+    fixture.call(Action::FocusA(7, 7));
+    let target = TargetSnapshot::capture_caret_only().unwrap();
+    fixture.call(Action::FocusA(7, 7));
+    assert!(target.is_current());
+    fixture.call(Action::FocusA(2, 2));
+    assert!(!target.is_current());
 }
 
 #[test]

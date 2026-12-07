@@ -64,12 +64,42 @@ impl FocusAnchor {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CaretAnchor {
+    window: usize,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+impl CaretAnchor {
+    fn capture(thread_id: u32) -> Option<Self> {
+        let mut gui = GUITHREADINFO {
+            cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+            ..Default::default()
+        };
+        unsafe { GetGUIThreadInfo(thread_id, &mut gui) }.ok()?;
+        if gui.hwndCaret.0.is_null() {
+            return None;
+        }
+        Some(Self {
+            window: gui.hwndCaret.0 as usize,
+            left: gui.rcCaret.left,
+            top: gui.rcCaret.top,
+            right: gui.rcCaret.right,
+            bottom: gui.rcCaret.bottom,
+        })
+    }
+}
+
 /// The captured destination contains no text and imposes no editor capabilities.
 /// UIA is used only to distinguish fields sharing one native window handle.
 #[derive(Clone)]
 pub struct TargetSnapshot {
     anchor: FocusAnchor,
     element_id: Option<Vec<i32>>,
+    caret: Option<CaretAnchor>,
     active: Arc<AtomicBool>,
 }
 
@@ -78,6 +108,12 @@ impl TargetSnapshot {
     #[allow(dead_code)]
     pub fn capture() -> Result<Self, TargetError> {
         TargetCapture::begin().resolve(Arc::new(AtomicBool::new(true)))
+    }
+
+    #[cfg(test)]
+    #[allow(dead_code)]
+    pub fn capture_caret_only() -> Result<Self, TargetError> {
+        TargetCapture::begin_caret_only().resolve(Arc::new(AtomicBool::new(true)))
     }
 
     pub fn validate(&self) -> Result<(), TargetError> {
@@ -108,6 +144,13 @@ impl TargetSnapshot {
                 return Err(TargetError::Changed);
             }
             self.anchor.validate()?;
+        } else if let Some(expected) = self.caret {
+            let current =
+                CaretAnchor::capture(self.anchor.thread_id).ok_or(TargetError::Changed)?;
+            if current != expected {
+                return Err(TargetError::Changed);
+            }
+            self.anchor.validate()?;
         }
         Ok(())
     }
@@ -120,22 +163,49 @@ impl TargetSnapshot {
 pub struct TargetCapture {
     anchor: Result<FocusAnchor, TargetError>,
     element_id: Option<Vec<i32>>,
+    caret: Option<CaretAnchor>,
 }
 
 impl TargetCapture {
     pub fn begin() -> Self {
+        Self::begin_internal(true)
+    }
+
+    #[cfg(test)]
+    fn begin_caret_only() -> Self {
+        Self::begin_internal(false)
+    }
+
+    fn begin_internal(capture_uia: bool) -> Self {
         let anchor = FocusAnchor::capture();
-        let element_id = anchor
-            .as_ref()
-            .ok()
-            .and_then(|anchor| focused_runtime_id(anchor.process_id));
-        Self { anchor, element_id }
+        let element_id = if capture_uia {
+            anchor
+                .as_ref()
+                .ok()
+                .and_then(|anchor| focused_runtime_id(anchor.process_id))
+        } else {
+            None
+        };
+        let caret = if element_id.is_none() {
+            anchor
+                .as_ref()
+                .ok()
+                .and_then(|anchor| CaretAnchor::capture(anchor.thread_id))
+        } else {
+            None
+        };
+        Self {
+            anchor,
+            element_id,
+            caret,
+        }
     }
 
     pub fn resolve(self, active: Arc<AtomicBool>) -> Result<TargetSnapshot, TargetError> {
         Ok(TargetSnapshot {
             anchor: self.anchor?,
             element_id: self.element_id,
+            caret: self.caret,
             active,
         })
     }

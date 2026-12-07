@@ -242,11 +242,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Dictation output Windows lint failed' }
           $nativeTests = @(
             'native_fixture::unchanged_focus_ignores_text_capabilities_and_caret',
+            'native_fixture::same_hwnd_caret_fallback_detects_logical_field_change',
             'native_fixture::sibling_field_and_other_window_invalidate_target',
             'native_fixture::destroyed_or_cancelled_target_is_not_current',
             'windows_smoke::production_ctrl_v_and_ctrl_enter_insert_and_submit',
             'windows_smoke::reliable_paste_insert_and_submit_matches_current_settings',
             'windows_smoke::reliable_paste_focus_change_cancels_insert_and_submit',
+            'windows_smoke::reliable_error_with_focus_change_retains_complete_text',
             'windows_smoke::windows_terminal_receives_reliable_paste_and_submit'
           )
           foreach ($nativeTest in $nativeTests) {

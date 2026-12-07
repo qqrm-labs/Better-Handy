@@ -757,6 +757,21 @@ pub fn paste_with_target(
     paste_impl(text, app_handle, target, notify_delivery_failure)
 }
 
+fn retain_text_for_changed_target(
+    app_handle: &AppHandle,
+    text: &str,
+    notify_delivery_failure: bool,
+) -> Result<(), String> {
+    write_text_to_clipboard(app_handle, text)?;
+    if notify_delivery_failure {
+        crate::notifications::show_delivery_fallback(
+            app_handle,
+            crate::notifications::DeliveryFailureReason::Changed,
+        );
+    }
+    Ok(())
+}
+
 fn paste_impl(
     text: String,
     app_handle: AppHandle,
@@ -782,13 +797,7 @@ fn paste_impl(
     if paste_method != PasteMethod::None
         && target.as_ref().is_some_and(|target| !target.is_current())
     {
-        write_text_to_clipboard(&app_handle, &text)?;
-        if notify_delivery_failure {
-            crate::notifications::show_delivery_fallback(
-                &app_handle,
-                crate::notifications::DeliveryFailureReason::Changed,
-            );
-        }
+        retain_text_for_changed_target(&app_handle, &text, notify_delivery_failure)?;
         return Ok(());
     }
 
@@ -828,6 +837,11 @@ fn paste_impl(
                     Ok(()) => return Ok(()),
                     Err(e) => {
                         if target.as_ref().is_some_and(|target| !target.is_current()) {
+                            retain_text_for_changed_target(
+                                &app_handle,
+                                &text,
+                                notify_delivery_failure,
+                            )?;
                             return Ok(());
                         }
                         log::warn!("Reliable paste unavailable ({e}); falling back to legacy paste")

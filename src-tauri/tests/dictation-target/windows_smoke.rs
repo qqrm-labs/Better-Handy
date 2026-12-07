@@ -1,7 +1,7 @@
 use crate::dictation_target::TargetSnapshot;
 use crate::native_fixture::{Action, Fixture};
 use crate::settings::{AutoSubmitKey, ClipboardHandling, PasteMethod};
-use crate::{clipboard, input, paste_tx, AppHandle};
+use crate::{clipboard, paste_tx, AppHandle};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows::core::BOOL;
@@ -25,7 +25,7 @@ fn native_diagnostics(fixture: &Fixture, target: &TargetSnapshot) -> String {
     format!(
         "target_current={}; clipboard={:?}; {}",
         target.is_current(),
-        clipboard::read_text(),
+        crate::read_clipboard_text(),
         fixture.call(Action::Diagnostics)
     )
 }
@@ -50,16 +50,18 @@ fn production_ctrl_v_and_ctrl_enter_insert_and_submit() {
     let fixture = Fixture::start();
     fixture.call(Action::FocusA(7, 7));
     let app = AppHandle::new();
-    clipboard::write_text_to_clipboard(&app, "dictation ").unwrap();
+    app.configure(|settings| {
+        settings.auto_submit = true;
+        settings.auto_submit_key = AutoSubmitKey::CtrlEnter;
+        settings.clipboard_handling = ClipboardHandling::CopyToClipboard;
+    });
     let target = TargetSnapshot::capture().expect("capture target before production chords");
     assert!(
         target.is_current(),
         "target changed before production chords"
     );
-    let mut enigo = enigo::Enigo::new(&enigo::Settings::default()).unwrap();
-    input::send_paste_ctrl_v(&mut enigo, 100).unwrap();
-    thread::sleep(Duration::from_millis(60));
-    input::send_return_key(&mut enigo, AutoSubmitKey::CtrlEnter).unwrap();
+    clipboard::paste_with_target("dictation ".into(), app.clone(), Some(target.clone()), true)
+        .unwrap();
     wait_until_with_diagnostics(
         "real Ctrl+V text",
         || fixture.call(Action::ReadA) == "before dictation after",
@@ -76,6 +78,7 @@ fn production_ctrl_v_and_ctrl_enter_insert_and_submit() {
     );
     assert_eq!(fixture.call(Action::ReadOther), "untouched sibling");
     assert_eq!(fixture.call(Action::ReadB), "untouched B");
+    assert_eq!(crate::read_clipboard_text(), "dictation ");
 }
 
 #[test]
@@ -111,7 +114,7 @@ fn reliable_paste_insert_and_submit_matches_current_settings() {
         || fixture.submit_count() == 1,
         || native_diagnostics(&fixture, &diagnostic_target),
     );
-    assert_eq!(clipboard::read_text(), "dictation ");
+    assert_eq!(crate::read_clipboard_text(), "dictation ");
     assert_eq!(fixture.call(Action::ReadOther), "untouched sibling");
 }
 
@@ -142,7 +145,39 @@ fn reliable_paste_focus_change_cancels_insert_and_submit() {
     assert_eq!(fixture.call(Action::ReadA), "before after");
     assert_eq!(fixture.call(Action::ReadOther), "untouched sibling");
     assert_eq!(fixture.submit_count(), 0);
-    assert_eq!(clipboard::read_text(), "must not be inserted");
+    assert_eq!(crate::read_clipboard_text(), "must not be inserted");
+    assert_eq!(app.notices(), ["fallback:Changed"]);
+}
+
+#[test]
+#[ignore = "requires a dedicated Windows desktop"]
+fn reliable_error_with_focus_change_retains_complete_text() {
+    let fixture = Fixture::start();
+    fixture.call(Action::FocusA(7, 7));
+    let target = TargetSnapshot::capture().unwrap();
+    let app = AppHandle::new();
+    app.configure(|settings| {
+        settings.reliable_paste = true;
+        settings.auto_submit = true;
+        settings.auto_submit_key = AutoSubmitKey::CtrlEnter;
+        settings.clipboard_handling = ClipboardHandling::DontModify;
+    });
+    paste_tx::fail_next_publish_for_test(fixture.focus_other_callback());
+    clipboard::paste_with_target(
+        "complete text after reliable error".into(),
+        app.clone(),
+        Some(target),
+        true,
+    )
+    .unwrap();
+    thread::sleep(Duration::from_millis(400));
+    assert_eq!(fixture.call(Action::ReadA), "before after");
+    assert_eq!(fixture.call(Action::ReadOther), "untouched sibling");
+    assert_eq!(fixture.submit_count(), 0);
+    assert_eq!(
+        crate::read_clipboard_text(),
+        "complete text after reliable error"
+    );
     assert_eq!(app.notices(), ["fallback:Changed"]);
 }
 

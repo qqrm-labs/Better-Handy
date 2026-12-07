@@ -83,6 +83,15 @@ pub(super) struct WinTxShared {
 /// transaction settles it before snapshotting (see `flush_pending`).
 static PENDING: Mutex<Option<Arc<WinTxShared>>> = Mutex::new(None);
 
+#[cfg(test)]
+static PRE_PUBLISH_TEST_HOOK: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub(super) fn fail_next_publish_for_test(hook: impl Fn() + Send + 'static) {
+    *PRE_PUBLISH_TEST_HOOK.lock().unwrap() = Some(Box::new(hook));
+}
+
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
@@ -572,6 +581,14 @@ fn pump_thread(shared: Arc<WinTxShared>, ready: Sender<Result<(), String>>) {
             GWLP_USERDATA,
             Arc::into_raw(shared.clone()) as *const _ as isize,
         );
+
+        #[cfg(test)]
+        if let Some(hook) = PRE_PUBLISH_TEST_HOOK.lock().unwrap().take() {
+            hook();
+            destroy_window_and_shared(hwnd);
+            let _ = ready.send(Err("injected pre-publish failure".into()));
+            return;
+        }
 
         let published = match snapshot_clipboard(hwnd, &shared) {
             Ok(()) => match publish(hwnd) {

@@ -214,6 +214,12 @@ pub(crate) fn try_reliable_paste(
     platform::run(text, app_handle, paste_method, enigo, options)
 }
 
+#[cfg(all(test, target_os = "windows"))]
+#[allow(dead_code)]
+pub(crate) fn fail_next_publish_for_test(hook: impl Fn() + Send + 'static) {
+    platform::fail_next_publish_for_test(hook);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
