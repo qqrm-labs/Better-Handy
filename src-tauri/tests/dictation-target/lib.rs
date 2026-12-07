@@ -153,7 +153,7 @@ pub mod clipboard {
         let value: Vec<u16> = text.encode_utf16().chain(Some(0)).collect();
         open_clipboard();
         unsafe { EmptyClipboard() }.map_err(|error| error.to_string())?;
-        let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, std::mem::size_of_val(&value)) }
+        let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE, std::mem::size_of_val(value.as_slice())) }
             .map_err(|error| error.to_string())?;
         let data = unsafe { GlobalLock(memory) };
         assert!(!data.is_null());
