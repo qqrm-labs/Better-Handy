@@ -272,7 +272,7 @@ fn windows_terminal_receives_reliable_paste_and_submit() {
         &mut enigo,
         paste_tx::ReliablePasteOptions {
             auto_submit: true,
-            auto_submit_key: AutoSubmitKey::CtrlEnter,
+            auto_submit_key: AutoSubmitKey::Enter,
             clipboard_handling: ClipboardHandling::CopyToClipboard,
             target: Some(target),
             notify_delivery_failure: true,
@@ -293,7 +293,7 @@ fn windows_terminal_receives_reliable_paste_and_submit() {
         },
     );
     wait_until_with_diagnostics(
-        "terminal Ctrl+Enter execution",
+        "terminal Enter execution",
         || {
             terminal
                 .text(&automation)
