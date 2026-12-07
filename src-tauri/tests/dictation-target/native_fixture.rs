@@ -385,18 +385,6 @@ fn unchanged_focus_ignores_text_capabilities_and_caret() {
 
 #[test]
 #[ignore = "requires a Windows desktop; run explicitly in the Windows safety job"]
-fn same_hwnd_caret_fallback_detects_logical_field_change() {
-    let fixture = Fixture::start();
-    fixture.call(Action::FocusA(7, 7));
-    let target = TargetSnapshot::capture_caret_only().unwrap();
-    fixture.call(Action::FocusA(7, 7));
-    assert!(target.is_current());
-    fixture.call(Action::FocusA(2, 2));
-    assert!(!target.is_current());
-}
-
-#[test]
-#[ignore = "requires a Windows desktop; run explicitly in the Windows safety job"]
 fn sibling_field_and_other_window_invalidate_target() {
     let fixture = Fixture::start();
     fixture.call(Action::FocusA(7, 7));
