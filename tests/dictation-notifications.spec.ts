@@ -65,9 +65,7 @@ for (const [language, strings] of Object.entries({ en, ru })) {
     await expect(page.getByRole("heading")).toHaveText(
       text.clipboardErrorTitle,
     );
-    await expect(page.locator(".notice p")).toHaveText(
-      text.clipboardErrorBody,
-    );
+    await expect(page.locator(".notice p")).toHaveText(text.clipboardErrorBody);
     await expectUnclipped(page);
     expect(
       (await page.evaluate(() => window.notificationFixture.snapshot()))
