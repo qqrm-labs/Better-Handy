@@ -266,7 +266,7 @@ fn windows_terminal_receives_reliable_paste_and_submit() {
     let app = AppHandle::new();
     let mut enigo = enigo::Enigo::new(&enigo::Settings::default()).unwrap();
     paste_tx::try_reliable_paste(
-        "rem better-handy-smoke & echo BETTER_HANDY_SUBMITTED ",
+        "echo better-handy-smoke & echo BETTER_HANDY_SUBMITTED ",
         &app,
         &PasteMethod::CtrlV,
         &mut enigo,
