@@ -39,7 +39,7 @@ async function expectUnclipped(page: Page) {
 }
 
 for (const [language, strings] of Object.entries({ en, ru })) {
-  test(`actual notification entry handles readiness and delivery outcomes (${language})`, async ({
+  test(`actual notification entry handles readiness and clipboard errors (${language})`, async ({
     page,
   }, testInfo) => {
     await page.setViewportSize({ width: 420, height: 170 });
@@ -59,39 +59,16 @@ for (const [language, strings] of Object.entries({ en, ru })) {
     ).toBeGreaterThan(0);
     await expectUnclipped(page);
 
-    const outcomes = [
-      {
-        notice: { kind: "delivery_fallback", reason: "changed" },
-        title: text.deliveryFallbackTitle,
-        body: `${text.targetChanged} ${text.deliveryFallbackBody}`,
-      },
-      {
-        notice: { kind: "clipboard_error" },
-        title: text.clipboardErrorTitle,
-        body: text.clipboardErrorBody,
-      },
-      {
-        notice: { kind: "auto_submit_skipped" },
-        title: text.autoSubmitSkippedTitle,
-        body: text.autoSubmitSkippedBody,
-      },
-      {
-        notice: { kind: "delivery_fallback", reason: "unavailable" },
-        title: text.deliveryFallbackTitle,
-        body: `${text.targetUnavailable} ${text.deliveryFallbackBody}`,
-      },
-    ];
-    for (const outcome of outcomes) {
-      await test.step(`${outcome.notice.kind}: ${outcome.notice.reason ?? ""}`, async () => {
-        await page.evaluate(
-          (notice) => window.notificationFixture.show(notice),
-          outcome.notice,
-        );
-        await expect(page.getByRole("heading")).toHaveText(outcome.title);
-        await expect(page.locator(".notice p")).toHaveText(outcome.body);
-        await expectUnclipped(page);
-      });
-    }
+    await page.evaluate(() =>
+      window.notificationFixture.show({ kind: "clipboard_error" }),
+    );
+    await expect(page.getByRole("heading")).toHaveText(
+      text.clipboardErrorTitle,
+    );
+    await expect(page.locator(".notice p")).toHaveText(
+      text.clipboardErrorBody,
+    );
+    await expectUnclipped(page);
     expect(
       (await page.evaluate(() => window.notificationFixture.snapshot()))
         .unexpected,

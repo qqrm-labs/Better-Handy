@@ -44,7 +44,7 @@ RUNTIME_CASES = (
     "transcription_coordinator::runtime_tests::actual_failed_start_does_not_claim_an_older_active_capture",
     "transcription_coordinator::runtime_tests::repeated_cancel_uses_one_worker_and_discards_queued_restart",
     "transcription_coordinator::runtime_tests::clipboard_stop_freezes_policy_before_instant_recognition_and_preserves_postprocess",
-    "transcription_coordinator::runtime_tests::clipboard_shortcut_is_inert_while_idle_and_after_normal_stop",
+    "transcription_coordinator::runtime_tests::clipboard_completion_is_inert_while_idle_and_after_normal_stop",
     "transcription_coordinator::runtime_tests::clipboard_stop_discards_the_old_release_before_a_fast_new_recording",
     "transcription_coordinator::runtime_tests::reminder_hooks_distinguish_holding_tapping_and_cancellation",
     "transcription_coordinator::runtime_tests::queued_old_recording_shortcuts_cannot_stop_or_cancel_the_next_recording",

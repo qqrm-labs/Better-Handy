@@ -25,8 +25,9 @@ use windows::Win32::Foundation::{
     SetLastError, ERROR_SUCCESS, HANDLE, HGLOBAL, HINSTANCE, HWND, LPARAM, LRESULT, WPARAM,
 };
 
-use super::{evaluate, send_chord, ReliablePasteOptions, TxState, WaitDecision};
-use crate::input::{send_return_key, EnigoState};
+use super::{evaluate, send_chord, TxState, WaitDecision};
+use crate::clipboard::send_return_key;
+use crate::input::EnigoState;
 use crate::settings::{AutoSubmitKey, ClipboardHandling, PasteMethod};
 use windows::Win32::Foundation::GlobalFree;
 use windows::Win32::System::DataExchange::{
@@ -75,22 +76,11 @@ pub(super) struct WinTxShared {
     /// ClipboardHandling::CopyToClipboard — settle by leaving the transcript
     /// on the clipboard as plain text instead of restoring the snapshot.
     preserve_transcript: bool,
-    target: Option<crate::dictation_target::TargetSnapshot>,
-    notify_delivery_failure: bool,
 }
 
 /// The transaction currently holding the clipboard, if any. A new
 /// transaction settles it before snapshotting (see `flush_pending`).
 static PENDING: Mutex<Option<Arc<WinTxShared>>> = Mutex::new(None);
-
-#[cfg(test)]
-static PRE_PUBLISH_TEST_HOOK: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
-
-#[cfg(test)]
-#[allow(dead_code)]
-pub(super) fn fail_next_publish_for_test(hook: impl Fn() + Send + 'static) {
-    *PRE_PUBLISH_TEST_HOOK.lock().unwrap() = Some(Box::new(hook));
-}
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
@@ -100,44 +90,9 @@ unsafe fn shared_ptr(hwnd: HWND) -> *const WinTxShared {
     GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const WinTxShared
 }
 
-fn target_is_current(shared: &WinTxShared) -> bool {
-    shared
-        .target
-        .as_ref()
-        .is_none_or(|target| target.is_current())
-}
-
-fn mark_target_changed(shared: &WinTxShared) {
-    let changed = match shared.state.lock() {
-        Ok(mut state) => {
-            if state.target_changed {
-                false
-            } else {
-                state.target_changed = true;
-                state.cancelled = true;
-                true
-            }
-        }
-        Err(_) => false,
-    };
-    if changed {
-        if shared.notify_delivery_failure {
-            crate::notifications::show_delivery_fallback(
-                &shared.app_handle,
-                crate::notifications::DeliveryFailureReason::Changed,
-            );
-        }
-        warn!("[reliable-paste] captured target changed; retaining transcript without submit");
-    }
-}
-
 /// Sends the auto-submit Enter. Uses `try_lock` because the paste caller may
 /// currently hold the enigo lock while waiting for this worker.
 fn send_auto_submit(shared: &WinTxShared) {
-    if !target_is_current(shared) {
-        mark_target_changed(shared);
-        return;
-    }
     {
         let mut st = match shared.state.lock() {
             Ok(st) => st,
@@ -289,12 +244,7 @@ fn flush_pending() {
 /// the concealed promise with plain transcript text, so clipboard history and
 /// managers record it and it survives this transaction's window going away.
 unsafe fn settle_clipboard(shared: &WinTxShared) {
-    let target_changed = shared
-        .state
-        .lock()
-        .map(|state| state.target_changed)
-        .unwrap_or(false);
-    if !shared.preserve_transcript && !target_changed {
+    if !shared.preserve_transcript {
         restore_snapshot(shared);
         return;
     }
@@ -582,14 +532,6 @@ fn pump_thread(shared: Arc<WinTxShared>, ready: Sender<Result<(), String>>) {
             Arc::into_raw(shared.clone()) as *const _ as isize,
         );
 
-        #[cfg(test)]
-        if let Some(hook) = PRE_PUBLISH_TEST_HOOK.lock().unwrap().take() {
-            hook();
-            destroy_window_and_shared(hwnd);
-            let _ = ready.send(Err("injected pre-publish failure".into()));
-            return;
-        }
-
         let published = match snapshot_clipboard(hwnd, &shared) {
             Ok(()) => match publish(hwnd) {
                 Ok(sequence) => Ok(sequence),
@@ -634,15 +576,10 @@ pub(super) fn run(
     app_handle: &tauri::AppHandle,
     paste_method: &PasteMethod,
     enigo: &mut enigo::Enigo,
-    options: ReliablePasteOptions,
+    auto_submit: bool,
+    auto_submit_key: AutoSubmitKey,
+    clipboard_handling: ClipboardHandling,
 ) -> Result<(), String> {
-    let ReliablePasteOptions {
-        auto_submit,
-        auto_submit_key,
-        clipboard_handling,
-        target,
-        notify_delivery_failure,
-    } = options;
     let shared = Arc::new(WinTxShared {
         state: Mutex::new(TxState::new()),
         text: text.to_string(),
@@ -653,15 +590,7 @@ pub(super) fn run(
         auto_submit,
         auto_submit_key,
         preserve_transcript: clipboard_handling == ClipboardHandling::CopyToClipboard,
-        target,
-        notify_delivery_failure,
     });
-
-    if !target_is_current(&shared) {
-        crate::clipboard::write_text_to_clipboard(app_handle, text)?;
-        mark_target_changed(&shared);
-        return Ok(());
-    }
 
     let (ready_tx, ready_rx) = std::sync::mpsc::channel();
     let shared_for_pump = shared.clone();
@@ -675,10 +604,6 @@ pub(super) fn run(
         Err(_) => return Err("reliable paste worker died before publishing".to_string()),
     }
     info!("[reliable-paste] published transcript (delayed render)");
-    if !target_is_current(&shared) {
-        mark_target_changed(&shared);
-        return Ok(());
-    }
 
     // Mark injection *before* sending: enigo holds the chord for ~100ms and a
     // fast target may legitimately read while the chord is still held.

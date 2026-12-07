@@ -9,7 +9,6 @@ pub mod cli;
 mod clipboard;
 mod commands;
 mod dictation_output;
-mod dictation_target;
 mod helpers;
 mod input;
 mod llm_client;
@@ -656,8 +655,7 @@ pub fn run(cli_args: CliArgs) {
             shortcut::reset_binding,
             shortcut::change_shortcut_activation_setting,
             shortcut::change_hold_threshold_ms_setting,
-            commands::dictation_settings::change_dictation_target_setting,
-            commands::dictation_settings::change_notify_delivery_failure_setting,
+            commands::dictation_settings::change_cancel_transcribes_to_clipboard_setting,
             commands::dictation_settings::change_recording_reminders_enabled_setting,
             commands::dictation_settings::change_recording_reminder_minutes_setting,
             commands::dictation_settings::change_recording_reminder_sound_setting,

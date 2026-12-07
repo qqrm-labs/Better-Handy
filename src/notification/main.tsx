@@ -2,7 +2,7 @@ import React, { useEffect, useState } from "react";
 import ReactDOM from "react-dom/client";
 import { emit, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useTranslation } from "react-i18next";
-import { ClipboardCheck, Mic, TriangleAlert } from "lucide-react";
+import { Mic, TriangleAlert } from "lucide-react";
 import i18n from "@/i18n";
 import {
   applyTheme,
@@ -14,18 +14,8 @@ import "./notification.css";
 
 type Notice = (
   | { kind: "recording"; elapsed_seconds: number }
-  | {
-      kind: "delivery_fallback";
-      reason: "unavailable" | "changed";
-    }
   | { kind: "clipboard_error" }
-  | { kind: "auto_submit_skipped" }
 ) & { language: string; theme: Theme };
-
-const reasons = {
-  unavailable: "notifications.targetUnavailable",
-  changed: "notifications.targetChanged",
-} as const;
 
 function Notification() {
   const { t } = useTranslation();
@@ -54,20 +44,10 @@ function Notification() {
 
   if (!notice) return null;
   const recording = notice.kind === "recording";
-  const clipboardError = notice.kind === "clipboard_error";
-  const submitSkipped = notice.kind === "auto_submit_skipped";
-  const Icon = recording
-    ? Mic
-    : clipboardError
-      ? TriangleAlert
-      : ClipboardCheck;
+  const Icon = recording ? Mic : TriangleAlert;
   const title = recording
     ? t("notifications.recordingTitle")
-    : clipboardError
-      ? t("notifications.clipboardErrorTitle")
-      : submitSkipped
-        ? t("notifications.autoSubmitSkippedTitle")
-        : t("notifications.deliveryFallbackTitle");
+    : t("notifications.clipboardErrorTitle");
   let body: string;
   if (notice.kind === "recording") {
     const minutes = Math.floor(notice.elapsed_seconds / 60);
@@ -75,12 +55,8 @@ function Notification() {
     body = t("notifications.recordingBody", {
       duration: `${minutes}:${seconds}`,
     });
-  } else if (notice.kind === "clipboard_error") {
-    body = t("notifications.clipboardErrorBody");
-  } else if (notice.kind === "auto_submit_skipped") {
-    body = t("notifications.autoSubmitSkippedBody");
   } else {
-    body = `${t(reasons[notice.reason])} ${t("notifications.deliveryFallbackBody")}`;
+    body = t("notifications.clipboardErrorBody");
   }
 
   return (

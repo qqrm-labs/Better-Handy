@@ -12,20 +12,11 @@ const READY: &str = "handy-notification-ready";
 const WIDTH: f64 = 420.0;
 const HEIGHT: f64 = 170.0;
 
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DeliveryFailureReason {
-    Unavailable,
-    Changed,
-}
-
 #[derive(Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Notification {
     Recording { elapsed_seconds: u64 },
-    DeliveryFallback { reason: DeliveryFailureReason },
     ClipboardError,
-    AutoSubmitSkipped,
 }
 
 #[derive(Serialize)]
@@ -129,18 +120,8 @@ pub(crate) fn show_recording_reminder(
     );
 }
 
-/// Call only after the clipboard write succeeded. The delivery caller owns the
-/// user's optional-notification setting and maps errors to these coarse reasons.
-pub fn show_delivery_fallback(app: &AppHandle, reason: DeliveryFailureReason) {
-    enqueue(app, Notification::DeliveryFallback { reason }, None, false);
-}
-
 pub fn show_clipboard_error(app: &AppHandle) {
     enqueue(app, Notification::ClipboardError, None, false);
-}
-
-pub fn show_auto_submit_skipped(app: &AppHandle) {
-    enqueue(app, Notification::AutoSubmitSkipped, None, false);
 }
 
 fn enqueue(app: &AppHandle, message: Notification, lease: Option<ReminderLease>, sound: bool) {
@@ -166,8 +147,8 @@ fn enqueue(app: &AppHandle, message: Notification, lease: Option<ReminderLease>,
                 }
             })
         };
-        // A cancelled reminder must not replace a genuine delivery notice
-        // while the WebView is still loading. Gate the queue mutation itself.
+        // A cancelled reminder must not replace a clipboard error while the
+        // WebView is still loading. Gate the queue mutation itself.
         let pending = match gate {
             Some(lease) => lease.with_active(enqueue).flatten(),
             None => enqueue(),

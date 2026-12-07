@@ -1,9 +1,7 @@
 #![cfg_attr(windows, allow(dead_code))]
 
-// Exercise production focus tracking and keyboard/clipboard code without audio
-// models or a WebView. Only Tauri state and notification delivery are shimmed.
-#[path = "../../src/dictation_target/mod.rs"]
-pub mod dictation_target;
+// Exercise production keyboard/clipboard code without audio models or a
+// WebView. Only Tauri state and clipboard access are shimmed.
 
 #[cfg(windows)]
 extern crate self as tauri;
@@ -52,7 +50,6 @@ pub struct AppHandle(Arc<AppState>);
 #[cfg(windows)]
 struct AppState {
     enigo: input::EnigoState,
-    notices: Mutex<Vec<String>>,
     settings: Mutex<settings::AppSettings>,
 }
 
@@ -61,17 +58,12 @@ impl AppHandle {
     pub fn new() -> Self {
         Self(Arc::new(AppState {
             enigo: input::EnigoState::new().expect("real Windows input state"),
-            notices: Mutex::new(Vec::new()),
             settings: Mutex::new(settings::AppSettings::default()),
         }))
     }
 
     pub fn configure(&self, update: impl FnOnce(&mut settings::AppSettings)) {
         update(&mut self.0.settings.lock().unwrap());
-    }
-
-    pub fn notices(&self) -> Vec<String> {
-        self.0.notices.lock().unwrap().clone()
     }
 }
 
@@ -134,37 +126,6 @@ pub mod settings {
 
     pub fn get_settings(app: &AppHandle) -> AppSettings {
         app.0.settings.lock().unwrap().clone()
-    }
-}
-
-#[cfg(windows)]
-pub mod notifications {
-    use super::AppHandle;
-
-    #[derive(Debug)]
-    pub enum DeliveryFailureReason {
-        Unavailable,
-        Changed,
-    }
-
-    pub fn show_delivery_fallback(app: &AppHandle, reason: DeliveryFailureReason) {
-        app.0
-            .notices
-            .lock()
-            .unwrap()
-            .push(format!("fallback:{reason:?}"));
-    }
-
-    pub fn show_clipboard_error(app: &AppHandle) {
-        app.0.notices.lock().unwrap().push("clipboard_error".into());
-    }
-
-    pub fn show_auto_submit_skipped(app: &AppHandle) {
-        app.0
-            .notices
-            .lock()
-            .unwrap()
-            .push("auto_submit_skipped".into());
     }
 }
 

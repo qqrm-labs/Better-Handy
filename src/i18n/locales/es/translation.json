@@ -199,10 +199,6 @@
           "transcribe_with_post_process": {
             "name": "Tecla de post procesamiento",
             "description": "Opcional: Una tecla de acceso rápido dedicada que siempre aplica post procesamiento con IA a tu transcripción."
-          },
-          "transcribe_to_clipboard": {
-            "name": "Finish to clipboard",
-            "description": "Press during recording to stop, transcribe and copy the result without inserting or submitting it. This shortcut does not start a recording."
           }
         },
         "errors": {
@@ -232,15 +228,6 @@
           "toggle": "Toca el atajo para empezar a grabar, tócalo de nuevo para detener"
         }
       },
-      "dictationDelivery": {
-        "title": "Dictation destination",
-        "targetLabel": "Remember the field and cursor",
-        "targetDescription": "Remember the input field and cursor or selection at this point. If insertion into that field is unavailable, keep the text in the clipboard without submitting it. Some applications do not support targeted insertion.",
-        "recordingStart": "At recording start",
-        "recordingEnd": "At recording end",
-        "notifyLabel": "Notify when insertion is unavailable",
-        "notifyDescription": "Show a notification if the original application closed or its window or input field changed. The full transcription stays in the clipboard."
-      },
       "recordingReminders": {
         "title": "Forgotten recording reminders",
         "enabledLabel": "Remind me while recording continues",
@@ -249,6 +236,10 @@
         "minutesDescription": "From 1 to 120 minutes. The interval doubles after each reminder: at {{first}}, {{second}}, {{third}} minutes from the start, and so on.",
         "soundLabel": "Add a sound to notifications",
         "soundDescription": "Play one short sound with each reminder, including the first. Uses the volume and output device from Sound settings. If that output is muted while recording, the notification is still shown but the sound is inaudible."
+      },
+      "cancelTranscribesToClipboard": {
+        "label": "Finish recording to clipboard on Cancel",
+        "description": "When enabled, the Cancel shortcut (Escape by default) finishes the active recording and copies the transcription without inserting or submitting it."
       }
     },
     "sound": {
@@ -746,13 +737,7 @@
   "notifications": {
     "recordingTitle": "Recording is still running",
     "recordingBody": "You have been recording for {{duration}}.",
-    "deliveryFallbackTitle": "Text saved to clipboard",
-    "deliveryFallbackBody": "Could not insert into the selected field. Paste the text when you are ready.",
-    "targetUnavailable": "The original application or input field is no longer available.",
-    "targetChanged": "The original window or input field changed.",
     "clipboardErrorTitle": "Could not copy text",
-    "clipboardErrorBody": "The clipboard is unavailable. Handy did not paste or submit the text.",
-    "autoSubmitSkippedTitle": "Text inserted",
-    "autoSubmitSkippedBody": "Automatic submission was skipped because focus changed or a modifier key is still held."
+    "clipboardErrorBody": "The clipboard is unavailable. Handy did not paste or submit the text."
   }
 }

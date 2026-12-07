@@ -1,15 +1,11 @@
 //! Compile the unchanged output/session module without building the microphone,
 //! ASR engine, WebView or desktop UI. All external fakes are declared here.
-//! Windows builds use the real dictation_target and Windows key API.
 
 extern crate self as tauri;
 
 use std::any::Any;
 use std::ops::Deref;
 use std::sync::{Arc, Mutex};
-
-#[path = "../../src/dictation_target/mod.rs"]
-pub mod dictation_target;
 
 #[path = "../../src/dictation_output/mod.rs"]
 pub mod dictation_output;
@@ -90,12 +86,6 @@ pub mod settings {
         CopyToClipboard,
     }
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-    pub enum DictationTarget {
-        #[default]
-        RecordingStart,
-        RecordingEnd,
-    }
-    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub enum PasteMethod {
         #[default]
         CtrlV,
@@ -113,8 +103,6 @@ pub mod settings {
         pub clipboard_handling: ClipboardHandling,
         pub auto_submit: bool,
         pub auto_submit_key: AutoSubmitKey,
-        pub notify_delivery_failure: bool,
-        pub dictation_target: DictationTarget,
         pub paste_delay_ms: u64,
         pub paste_delay_after_ms: u64,
     }
@@ -135,24 +123,9 @@ pub mod clipboard {
         effects.clipboard_writes.push(text.to_owned());
         Ok(())
     }
-
-    pub fn paste_with_target(
-        text: String,
-        app: AppHandle,
-        _target: Option<crate::dictation_target::TargetSnapshot>,
-        _notify_delivery_failure: bool,
-    ) -> Result<(), String> {
-        app.0
-            .effects
-            .lock()
-            .expect("fixture effects")
-            .paste_calls
-            .push(text);
-        Ok(())
-    }
 }
 
-/// Non-Windows legacy paste transport only, never a substitute target matcher.
+/// Normal paste transport used for delivery to the currently focused field.
 pub mod utils {
     use super::AppHandle;
     pub fn paste(text: String, app: AppHandle) -> Result<(), String> {
@@ -168,19 +141,8 @@ pub mod utils {
 
 pub mod notifications {
     use super::AppHandle;
-    #[derive(Debug)]
-    pub enum DeliveryFailureReason {
-        Unavailable,
-        Changed,
-    }
     pub fn show_clipboard_error(app: &AppHandle) {
         record(app, "clipboard_error".into());
-    }
-    pub fn show_auto_submit_skipped(app: &AppHandle) {
-        record(app, "auto_submit_skipped".into());
-    }
-    pub fn show_delivery_fallback(app: &AppHandle, reason: DeliveryFailureReason) {
-        record(app, format!("fallback:{reason:?}"));
     }
     fn record(app: &AppHandle, notice: String) {
         app.0
@@ -204,14 +166,20 @@ mod tests {
     }
 
     fn clipboard_session(app: &AppHandle) -> Option<dictation_output::PreparedOutput> {
-        // No capture is performed at Start when End is configured; the
-        // alternative stop must not perform the deferred capture either.
-        app.configure(|settings| {
-            settings.dictation_target = settings::DictationTarget::RecordingEnd
-        });
         begin(app);
         prepare_stop(app, OutputMode::ClipboardOnly);
         take(app)
+    }
+
+    #[test]
+    fn normal_completion_uses_the_current_focus_paste_path() {
+        let app = AppHandle::default();
+        begin(&app);
+        prepare_stop(&app, OutputMode::Insert);
+        deliver(take(&app), &app, "current focus".into()).expect("normal delivery");
+        assert_eq!(app.effects().paste_calls, ["current focus"]);
+        assert!(app.effects().clipboard_writes.is_empty());
+        assert!(app.effects().notices.is_empty());
     }
 
     #[test]

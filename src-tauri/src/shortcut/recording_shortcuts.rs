@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
 pub(super) fn is_recording_binding(id: &str) -> bool {
-    matches!(id, "cancel" | "transcribe_to_clipboard")
+    id == "cancel"
 }
 
 struct Registration {
@@ -85,7 +85,7 @@ fn reconcile(app: &AppHandle) {
         let snapshot = state.scope.snapshot();
         let settings = settings::get_settings(app);
         // Existing dynamic shortcut registration is disabled on Linux. Do not
-        // turn Ctrl+Escape into a permanent global binding as a workaround.
+        // turn Escape into a permanent global binding as a workaround.
         let scope = snapshot.token().filter(|_| !cfg!(target_os = "linux"));
         let wanted: Vec<_> = settings
             .bindings

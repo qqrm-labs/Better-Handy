@@ -9,7 +9,6 @@ import type {
   TranscribeAcceleratorSetting,
   OrtAcceleratorSetting,
   ShortcutActivation,
-  DictationTarget,
   VadBackend,
 } from "@/bindings";
 import { commands } from "@/bindings";
@@ -105,14 +104,8 @@ const settingUpdaters: {
     commands.changeShortcutActivationSetting(value as ShortcutActivation),
   hold_threshold_ms: (value) =>
     commands.changeHoldThresholdMsSetting(value as number),
-  dictation_target: async (value) => {
-    const result = await commands.changeDictationTargetSetting(
-      value as DictationTarget,
-    );
-    if (result.status === "error") throw new Error(result.error);
-  },
-  notify_delivery_failure: async (value) => {
-    const result = await commands.changeNotifyDeliveryFailureSetting(
+  cancel_transcribes_to_clipboard: async (value) => {
+    const result = await commands.changeCancelTranscribesToClipboardSetting(
       value as boolean,
     );
     if (result.status === "error") throw new Error(result.error);

@@ -1,7 +1,5 @@
-use crate::dictation_target::{TargetCapture, TargetError, TargetSnapshot};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::sync::Arc;
 use std::sync::{Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -33,9 +31,7 @@ static PASTE_COUNT: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) enum Action {
     FocusA(usize, usize),
-    FocusOtherField,
     FocusB,
-    SetA(String),
     ReadA,
     ReadOther,
     ReadB,
@@ -43,7 +39,6 @@ pub(crate) enum Action {
     Diagnostics,
     #[allow(dead_code)]
     PasteA,
-    DestroyA,
     Stop,
 }
 
@@ -88,23 +83,6 @@ impl Fixture {
     pub(crate) fn submit_count(&self) -> usize {
         SUBMIT_COUNT.load(Ordering::Acquire)
     }
-
-    #[allow(dead_code)]
-    pub(crate) fn focus_other_callback(&self) -> impl Fn() + Send + 'static {
-        let sender = self.sender.clone();
-        let thread_id = self.thread_id;
-        move || {
-            let (reply, result) = mpsc::channel();
-            sender
-                .send(Request {
-                    action: Action::FocusOtherField,
-                    reply,
-                })
-                .unwrap();
-            unsafe { PostThreadMessageW(thread_id, WAKE, WPARAM(0), LPARAM(0)) }.unwrap();
-            result.recv_timeout(WAIT).expect("fixture focus change");
-        }
-    }
 }
 
 impl Drop for Fixture {
@@ -141,7 +119,7 @@ impl Drop for FixtureWindows {
     fn drop(&mut self) {
         let _ = unsafe { DestroyWindow(self.top_a) };
         let _ = unsafe { DestroyWindow(self.top_b) };
-        let _ = unsafe { UnregisterClassW(w!("HandyPinnedTargetFixture"), Some(self.instance)) };
+        let _ = unsafe { UnregisterClassW(w!("HandyDeliveryFixture"), Some(self.instance)) };
     }
 }
 
@@ -249,7 +227,7 @@ fn fixture_thread(receiver: mpsc::Receiver<Request>, ready: mpsc::Sender<u32>) {
     let class = WNDCLASSW {
         lpfnWndProc: Some(window_proc),
         hInstance: instance,
-        lpszClassName: w!("HandyPinnedTargetFixture"),
+        lpszClassName: w!("HandyDeliveryFixture"),
         ..Default::default()
     };
     assert_ne!(unsafe { RegisterClassW(&class) }, 0);
@@ -257,7 +235,7 @@ fn fixture_thread(receiver: mpsc::Receiver<Request>, ready: mpsc::Sender<u32>) {
         unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE(0),
-                w!("HandyPinnedTargetFixture"),
+                w!("HandyDeliveryFixture"),
                 title,
                 WS_OVERLAPPEDWINDOW | if visible { WS_VISIBLE } else { WINDOW_STYLE(0) },
                 100,
@@ -328,16 +306,8 @@ fn fixture_thread(receiver: mpsc::Receiver<Request>, ready: mpsc::Sender<u32>) {
                     };
                     String::new()
                 }
-                Action::FocusOtherField => {
-                    focus(top_a, other_field);
-                    String::new()
-                }
                 Action::FocusB => {
                     focus(top_b, edit_b);
-                    String::new()
-                }
-                Action::SetA(value) => {
-                    set_value(edit_a, &value);
                     String::new()
                 }
                 Action::ReadA => read_value(edit_a),
@@ -358,10 +328,6 @@ fn fixture_thread(receiver: mpsc::Receiver<Request>, ready: mpsc::Sender<u32>) {
                     }
                     read_value(edit_a)
                 }
-                Action::DestroyA => {
-                    unsafe { DestroyWindow(edit_a) }.unwrap();
-                    String::new()
-                }
                 Action::Stop => {
                     let _ = request.reply.send(String::new());
                     return;
@@ -370,49 +336,4 @@ fn fixture_thread(receiver: mpsc::Receiver<Request>, ready: mpsc::Sender<u32>) {
             let _ = request.reply.send(response);
         }
     }
-}
-
-#[test]
-#[ignore = "requires a Windows desktop; run explicitly in the Windows safety job"]
-fn unchanged_focus_ignores_text_capabilities_and_caret() {
-    let fixture = Fixture::start();
-    fixture.call(Action::FocusA(7, 7));
-    let target = TargetSnapshot::capture().expect("capture real edit A");
-    fixture.call(Action::SetA("application changed this".into()));
-    fixture.call(Action::FocusA(2, 2));
-    assert!(target.is_current());
-}
-
-#[test]
-#[ignore = "requires a Windows desktop; run explicitly in the Windows safety job"]
-fn sibling_field_and_other_window_invalidate_target() {
-    let fixture = Fixture::start();
-    fixture.call(Action::FocusA(7, 7));
-    let target = TargetSnapshot::capture().expect("capture real edit A");
-    fixture.call(Action::FocusOtherField);
-    assert!(!target.is_current());
-
-    fixture.call(Action::FocusA(7, 7));
-    let target = TargetSnapshot::capture().expect("capture edit A again");
-    fixture.call(Action::FocusB);
-    assert!(!target.is_current());
-    assert_eq!(fixture.call(Action::ReadOther), "untouched sibling");
-    assert_eq!(fixture.call(Action::ReadB), "untouched B");
-}
-
-#[test]
-#[ignore = "requires a Windows desktop; run explicitly in the Windows safety job"]
-fn destroyed_or_cancelled_target_is_not_current() {
-    let fixture = Fixture::start();
-    fixture.call(Action::FocusA(0, 0));
-    let active = Arc::new(AtomicBool::new(true));
-    let target = TargetCapture::begin().resolve(active.clone()).unwrap();
-    active.store(false, Ordering::Release);
-    assert!(!target.is_current());
-
-    fixture.call(Action::FocusA(0, 0));
-    let target = TargetSnapshot::capture().unwrap();
-    fixture.call(Action::DestroyA);
-    fixture.call(Action::FocusB);
-    assert_eq!(target.validate(), Err(TargetError::Changed));
 }

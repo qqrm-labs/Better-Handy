@@ -560,7 +560,7 @@ mod transcription_coordinator {
                 let queued = if cancel {
                     Command::CancelRecording(old_scope)
                 } else {
-                    Command::FinishToClipboard("ctrl+escape".into(), old_scope)
+                    Command::FinishToClipboard("cancel".into(), old_scope)
                 };
                 dispatch_command(&app, &mut state, queued, &tx);
                 assert_eq!(
@@ -573,7 +573,7 @@ mod transcription_coordinator {
                 dispatch_command(
                     &app,
                     &mut state,
-                    Command::FinishToClipboard("ctrl+escape".into(), current_scope),
+                    Command::FinishToClipboard("cancel".into(), current_scope),
                     &tx,
                 );
                 assert_eq!(state.stage, Stage::Processing);
@@ -596,7 +596,7 @@ mod transcription_coordinator {
                 &tx,
             );
             app.state::<TranscriptionCoordinator>().finish_to_clipboard(
-                "ctrl+escape",
+                "cancel",
                 crate::shortcut::recording_shortcut_scope(&app).unwrap_or(0),
             );
             deliver(&app, &mut state, &tx, &rx);
@@ -614,11 +614,11 @@ mod transcription_coordinator {
         }
 
         #[test]
-        fn clipboard_shortcut_is_inert_while_idle_and_after_normal_stop() {
+        fn clipboard_completion_is_inert_while_idle_and_after_normal_stop() {
             let (app, effects, tx, rx) = fixture();
             let mut state = CoordinatorState::new();
             app.state::<TranscriptionCoordinator>().finish_to_clipboard(
-                "ctrl+escape",
+                "cancel",
                 crate::shortcut::recording_shortcut_scope(&app).unwrap_or(0),
             );
             deliver(&app, &mut state, &tx, &rx);
@@ -633,7 +633,7 @@ mod transcription_coordinator {
                 &app,
                 &mut state,
                 Command::FinishToClipboard(
-                    "ctrl+escape".into(),
+                    "cancel".into(),
                     crate::shortcut::recording_shortcut_scope(&app).unwrap_or(0),
                 ),
                 &tx,
@@ -641,7 +641,7 @@ mod transcription_coordinator {
             assert_eq!(
                 *effects.asr_inputs.lock().unwrap(),
                 vec![("transcribe".into(), false, Some(OutputMode::Insert))],
-                "REGRESSION: clipboard shortcut rewrote an already completed normal Stop"
+                "REGRESSION: clipboard completion rewrote an already completed normal Stop"
             );
             assert_eq!(effects.capture_stops.load(Ordering::SeqCst), 1);
         }
@@ -658,7 +658,7 @@ mod transcription_coordinator {
                 &app,
                 &mut state,
                 Command::FinishToClipboard(
-                    "ctrl+escape".into(),
+                    "cancel".into(),
                     crate::shortcut::recording_shortcut_scope(&app).unwrap_or(0),
                 ),
                 &tx,

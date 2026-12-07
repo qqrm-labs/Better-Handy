@@ -155,16 +155,6 @@ pub enum PasteMethod {
     ExternalScript,
 }
 
-/// The instant whose focused field and selection receive this dictation.
-/// Pinned delivery is currently implemented on Windows.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum DictationTarget {
-    #[default]
-    RecordingStart,
-    RecordingEnd,
-}
-
 pub const MIN_RECORDING_REMINDER_MINUTES: u32 = 1;
 pub const MAX_RECORDING_REMINDER_MINUTES: u32 = 120;
 
@@ -402,9 +392,7 @@ pub struct AppSettings {
     #[serde(default = "default_hold_threshold_ms")]
     pub hold_threshold_ms: u64,
     #[serde(default)]
-    pub dictation_target: DictationTarget,
-    #[serde(default = "default_notify_delivery_failure")]
-    pub notify_delivery_failure: bool,
+    pub cancel_transcribes_to_clipboard: bool,
     #[serde(default)]
     pub recording_reminders_enabled: bool,
     #[serde(default = "default_recording_reminder_minutes")]
@@ -594,10 +582,6 @@ fn default_whats_new_last_seen_version() -> String {
 
 fn default_selected_language() -> String {
     "auto".to_string()
-}
-
-fn default_notify_delivery_failure() -> bool {
-    true
 }
 
 fn default_recording_reminder_minutes() -> u32 {
@@ -938,21 +922,6 @@ pub fn get_default_settings() -> AppSettings {
             current_binding: default_post_process_shortcut.to_string(),
         },
     );
-    #[cfg(target_os = "macos")]
-    let default_clipboard_stop_shortcut = "cmd+escape";
-    #[cfg(not(target_os = "macos"))]
-    let default_clipboard_stop_shortcut = "ctrl+escape";
-    bindings.insert(
-        "transcribe_to_clipboard".to_string(),
-        ShortcutBinding {
-            id: "transcribe_to_clipboard".to_string(),
-            name: "Finish to clipboard".to_string(),
-            description: "Stops recording, transcribes and copies the result without inserting or submitting it."
-                .to_string(),
-            default_binding: default_clipboard_stop_shortcut.to_string(),
-            current_binding: default_clipboard_stop_shortcut.to_string(),
-        },
-    );
     bindings.insert(
         "cancel".to_string(),
         ShortcutBinding {
@@ -969,8 +938,7 @@ pub fn get_default_settings() -> AppSettings {
         bindings,
         shortcut_activation: ShortcutActivation::default(),
         hold_threshold_ms: default_hold_threshold_ms(),
-        dictation_target: DictationTarget::default(),
-        notify_delivery_failure: default_notify_delivery_failure(),
+        cancel_transcribes_to_clipboard: false,
         recording_reminders_enabled: false,
         recording_reminder_minutes: default_recording_reminder_minutes(),
         recording_reminder_sound: false,
@@ -1166,6 +1134,20 @@ fn apply_settings_migrations(
 ) -> bool {
     let mut updated = false;
 
+    if settings
+        .bindings
+        .remove("transcribe_to_clipboard")
+        .is_some()
+    {
+        updated = true;
+    }
+    if ["dictation_target", "notify_delivery_failure"]
+        .iter()
+        .any(|key| settings_value.get(*key).is_some())
+    {
+        updated = true;
+    }
+
     // Bound hand-edited stores too: zero would cause repeated immediate alerts.
     let reminder_minutes = settings.recording_reminder_minutes.clamp(
         MIN_RECORDING_REMINDER_MINUTES,
@@ -1354,8 +1336,7 @@ mod tests {
             ShortcutActivation::HoldOrToggle
         );
         assert_eq!(settings.hold_threshold_ms, default_hold_threshold_ms());
-        assert_eq!(settings.dictation_target, DictationTarget::RecordingStart);
-        assert!(settings.notify_delivery_failure);
+        assert!(!settings.cancel_transcribes_to_clipboard);
         assert!(!settings.recording_reminders_enabled);
         assert_eq!(settings.recording_reminder_minutes, 1);
         assert!(!settings.recording_reminder_sound);
@@ -1366,28 +1347,49 @@ mod tests {
     }
 
     #[test]
-    fn dictation_preferences_survive_round_trip_and_migration() {
+    fn dictation_preferences_survive_round_trip_and_legacy_delivery_cleanup() {
         let mut stored = default_settings_json();
+        stored["cancel_transcribes_to_clipboard"] = serde_json::json!(true);
         stored["dictation_target"] = serde_json::json!("recording_end");
-        stored["notify_delivery_failure"] = serde_json::json!(false);
+        stored["notify_delivery_failure"] = serde_json::json!(true);
         stored["recording_reminders_enabled"] = serde_json::json!(true);
         stored["recording_reminder_minutes"] = serde_json::json!(7);
         stored["recording_reminder_sound"] = serde_json::json!(true);
-        stored["bindings"]["transcribe_to_clipboard"]["current_binding"] =
-            serde_json::json!("ctrl+shift+f12");
+        stored["bindings"]["transcribe_to_clipboard"] = serde_json::json!({
+            "id": "transcribe_to_clipboard",
+            "name": "Finish to clipboard",
+            "description": "Retired shortcut",
+            "default_binding": "ctrl+escape",
+            "current_binding": "ctrl+shift+f12"
+        });
 
         let mut settings: AppSettings = serde_json::from_value(stored.clone()).unwrap();
-        assert!(!apply_settings_migrations(&mut settings, &stored));
-        assert_eq!(settings.dictation_target, DictationTarget::RecordingEnd);
-        assert!(!settings.notify_delivery_failure);
+        assert!(apply_settings_migrations(&mut settings, &stored));
+        assert!(settings.cancel_transcribes_to_clipboard);
         assert!(settings.recording_reminders_enabled);
         assert_eq!(settings.recording_reminder_minutes, 7);
         assert!(settings.recording_reminder_sound);
-        assert_eq!(
-            settings.bindings["transcribe_to_clipboard"].current_binding,
-            "ctrl+shift+f12"
-        );
-        assert_eq!(serde_json::to_value(settings).unwrap(), stored);
+        assert!(!settings.bindings.contains_key("transcribe_to_clipboard"));
+
+        let normalized = serde_json::to_value(&settings).unwrap();
+        assert!(normalized.get("dictation_target").is_none());
+        assert!(normalized.get("notify_delivery_failure").is_none());
+        assert!(!apply_settings_migrations(&mut settings, &normalized));
+        assert_eq!(serde_json::to_value(settings).unwrap(), normalized);
+    }
+
+    #[test]
+    fn retired_delivery_fields_trigger_persisted_cleanup() {
+        let mut stored = default_settings_json();
+        stored["dictation_target"] = serde_json::json!("recording_start");
+        stored["notify_delivery_failure"] = serde_json::json!(false);
+
+        let mut settings: AppSettings = serde_json::from_value(stored.clone()).unwrap();
+        assert!(apply_settings_migrations(&mut settings, &stored));
+        let normalized = serde_json::to_value(&settings).unwrap();
+        assert!(normalized.get("dictation_target").is_none());
+        assert!(normalized.get("notify_delivery_failure").is_none());
+        assert!(!apply_settings_migrations(&mut settings, &normalized));
     }
 
     #[test]
@@ -1410,14 +1412,14 @@ mod tests {
     }
 
     #[test]
-    fn invalid_dictation_target_does_not_reset_other_preferences() {
+    fn invalid_reminder_sound_does_not_reset_other_preferences() {
         let mut stored = default_settings_json();
-        stored["dictation_target"] = serde_json::json!("future_target");
+        stored["recording_reminder_sound"] = serde_json::json!("future_sound");
         stored["recording_reminders_enabled"] = serde_json::json!(true);
         stored["recording_reminder_minutes"] = serde_json::json!(5);
         stored["bindings"]["transcribe"]["current_binding"] = serde_json::json!("f13");
         let settings = salvage_settings(&stored);
-        assert_eq!(settings.dictation_target, DictationTarget::RecordingStart);
+        assert!(!settings.recording_reminder_sound);
         assert!(settings.recording_reminders_enabled);
         assert_eq!(settings.recording_reminder_minutes, 5);
         assert_eq!(settings.bindings["transcribe"].current_binding, "f13");

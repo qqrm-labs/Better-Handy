@@ -11,6 +11,20 @@ use crate::settings::get_settings;
 use crate::transcription_coordinator::is_transcribe_binding;
 use crate::TranscriptionCoordinator;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CancelAction {
+    CancelRecording,
+    FinishToClipboard,
+}
+
+fn cancel_action(cancel_transcribes_to_clipboard: bool) -> CancelAction {
+    if cancel_transcribes_to_clipboard {
+        CancelAction::FinishToClipboard
+    } else {
+        CancelAction::CancelRecording
+    }
+}
+
 /// Handle a shortcut event from either implementation.
 ///
 /// This function contains the shared logic for:
@@ -42,10 +56,11 @@ pub fn handle_shortcut_event(
             if let (Some(coordinator), Some(scope)) =
                 (app.try_state::<TranscriptionCoordinator>(), scope)
             {
-                if binding_id == "cancel" {
-                    coordinator.cancel_recording(scope);
-                } else {
-                    coordinator.finish_to_clipboard(hotkey_string, scope);
+                match cancel_action(get_settings(app).cancel_transcribes_to_clipboard) {
+                    CancelAction::CancelRecording => coordinator.cancel_recording(scope),
+                    CancelAction::FinishToClipboard => {
+                        coordinator.finish_to_clipboard(hotkey_string, scope)
+                    }
                 }
             }
         }
@@ -83,5 +98,20 @@ pub fn handle_shortcut_event(
         action.start(app, binding_id, hotkey_string);
     } else {
         action.stop(app, binding_id, hotkey_string);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancel_normally_cancels_the_active_recording() {
+        assert_eq!(cancel_action(false), CancelAction::CancelRecording);
+    }
+
+    #[test]
+    fn cancel_can_finish_the_active_recording_to_clipboard() {
+        assert_eq!(cancel_action(true), CancelAction::FinishToClipboard);
     }
 }

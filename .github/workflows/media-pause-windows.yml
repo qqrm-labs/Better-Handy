@@ -229,41 +229,31 @@ jobs:
         run: cargo test --locked --manifest-path src-tauri/tests/media-pause/Cargo.toml
       - name: Lint the Windows production-adapter harness
         run: cargo clippy --locked --manifest-path src-tauri/tests/media-pause/Cargo.toml --all-targets -- -D warnings
-      - name: Test pinned dictation against real Windows input controls
+      - name: Test dictation delivery against real Windows input controls
         shell: pwsh
         run: |
           cargo test --locked --manifest-path src-tauri/tests/dictation-target/Cargo.toml
-          if ($LASTEXITCODE -ne 0) { throw 'Dictation target unit tests failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'Dictation delivery unit tests failed' }
           cargo test --locked --manifest-path src-tauri/tests/dictation-output/Cargo.toml
           if ($LASTEXITCODE -ne 0) { throw 'Dictation output unit tests failed' }
           cargo clippy --locked --manifest-path src-tauri/tests/dictation-target/Cargo.toml --all-targets -- -D warnings
-          if ($LASTEXITCODE -ne 0) { throw 'Dictation target Windows lint failed' }
+          if ($LASTEXITCODE -ne 0) { throw 'Dictation delivery Windows lint failed' }
           cargo clippy --locked --manifest-path src-tauri/tests/dictation-output/Cargo.toml --all-targets -- -D warnings
           if ($LASTEXITCODE -ne 0) { throw 'Dictation output Windows lint failed' }
           $nativeTests = @(
-            'native_fixture::unchanged_focus_ignores_text_capabilities_and_caret',
-            'native_fixture::sibling_field_and_other_window_invalidate_target',
-            'native_fixture::destroyed_or_cancelled_target_is_not_current',
-            'windows_smoke::production_ctrl_v_and_ctrl_enter_insert_and_submit',
-            'windows_smoke::reliable_paste_insert_and_submit_matches_current_settings',
-            'windows_smoke::reliable_paste_focus_change_cancels_insert_and_submit',
-            'windows_smoke::reliable_error_with_focus_change_retains_complete_text',
-            'windows_smoke::windows_terminal_receives_reliable_paste_and_submit'
+            'windows_smoke::production_ctrl_v_and_ctrl_enter_insert_and_submit'
           )
           foreach ($nativeTest in $nativeTests) {
             $native = & cargo test --locked --manifest-path src-tauri/tests/dictation-target/Cargo.toml $nativeTest -- --exact --ignored --nocapture --test-threads=1 2>&1
             $nativeExitCode = $LASTEXITCODE
             $native | Write-Output
-            if ($nativeExitCode -ne 0 -or ($native -join "`n") -notmatch 'test result: ok\. 1 passed; 0 failed; 0 ignored;') { throw "Native target fixture did not pass exactly once: $nativeTest" }
+            if ($nativeExitCode -ne 0 -or ($native -join "`n") -notmatch 'test result: ok\. 1 passed; 0 failed; 0 ignored;') { throw "Native delivery fixture did not pass exactly once: $nativeTest" }
           }
           # A fresh process receives foreground activation eligibility from the
           # runner. Reusing one process after destroying its last GUI thread can
           # legitimately lose that eligibility before the next fixture starts.
           $outputTests = @(
-            'windows_output::unchanged_start_target_uses_normal_paste_path',
-            'windows_output::start_capture_never_follows_later_stop_focus',
-            'windows_output::end_destination_is_checked_again_after_recognition',
-            'windows_output::destroyed_target_keeps_the_complete_text_in_clipboard',
+            'windows_output::normal_stop_delivers_through_normal_paste_after_focus_changes',
             'windows_output::clipboard_stop_does_not_insert_or_submit_to_any_control'
           )
           foreach ($outputTest in $outputTests) {

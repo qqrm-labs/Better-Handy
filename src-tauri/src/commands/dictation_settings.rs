@@ -1,25 +1,16 @@
-//! Preferences for one dictation's destination and recording reminders.
+//! Preferences for dictation cancellation and recording reminders.
 
-use crate::settings::{self, DictationTarget};
+use crate::settings;
 use tauri::AppHandle;
 
 #[tauri::command]
 #[specta::specta]
-pub fn change_dictation_target_setting(
+pub fn change_cancel_transcribes_to_clipboard_setting(
     app: AppHandle,
-    target: DictationTarget,
+    enabled: bool,
 ) -> Result<(), String> {
     let mut settings = settings::get_settings(&app);
-    settings.dictation_target = target;
-    settings::write_settings(&app, settings);
-    Ok(())
-}
-
-#[tauri::command]
-#[specta::specta]
-pub fn change_notify_delivery_failure_setting(app: AppHandle, enabled: bool) -> Result<(), String> {
-    let mut settings = settings::get_settings(&app);
-    settings.notify_delivery_failure = enabled;
+    settings.cancel_transcribes_to_clipboard = enabled;
     settings::write_settings(&app, settings);
     Ok(())
 }

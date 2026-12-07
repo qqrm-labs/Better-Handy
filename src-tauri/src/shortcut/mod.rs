@@ -57,7 +57,7 @@ pub fn init_shortcuts(app: &AppHandle) {
     }
 }
 
-/// Register recording-only Cancel and Finish-to-clipboard bindings.
+/// Register the recording-only Cancel binding.
 pub fn register_cancel_shortcut(app: &AppHandle) {
     recording_shortcuts::start(app);
     crate::secure_input::register_cancel_fallback(app);
@@ -1492,7 +1492,7 @@ mod tests {
     }
 
     #[test]
-    fn clipboard_stop_and_cancel_match_different_modifier_states() {
+    fn escape_and_control_escape_match_different_modifier_states() {
         let cancel: Hotkey = "escape".parse().unwrap();
         let clipboard: Hotkey = "ctrl+escape".parse().unwrap();
         assert_eq!(cancel.key, clipboard.key);
@@ -1508,26 +1508,23 @@ mod tests {
     }
 
     #[test]
-    fn recording_only_bindings_cannot_shadow_the_start_or_cancel_action() {
+    fn recording_only_binding_cannot_shadow_other_actions() {
         let settings = crate::settings::get_default_settings();
         assert!(super::reject_duplicate_binding(
             &settings,
-            "transcribe_to_clipboard",
+            "cancel",
             &settings.bindings["transcribe"].current_binding,
         )
         .is_err());
-        assert!(
-            super::reject_duplicate_binding(&settings, "transcribe_to_clipboard", "Escape")
-                .is_err()
-        );
         assert!(super::reject_duplicate_binding(
             &settings,
-            "transcribe_to_clipboard",
-            "ctrl+shift+f12",
+            "cancel",
+            &settings.bindings["transcribe_with_post_process"].current_binding,
         )
-        .is_ok());
-        assert!(super::is_recording_binding("transcribe_to_clipboard"));
+        .is_err());
+        assert!(super::reject_duplicate_binding(&settings, "cancel", "ctrl+shift+f12").is_ok());
         assert!(super::is_recording_binding("cancel"));
+        assert!(!super::is_recording_binding("transcribe_to_clipboard"));
         assert!(!super::is_recording_binding("transcribe"));
         assert!(!super::is_recording_binding("transcribe_with_post_process"));
     }
