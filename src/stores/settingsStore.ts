@@ -104,6 +104,30 @@ const settingUpdaters: {
     commands.changeShortcutActivationSetting(value as ShortcutActivation),
   hold_threshold_ms: (value) =>
     commands.changeHoldThresholdMsSetting(value as number),
+  cancel_transcribes_to_clipboard: async (value) => {
+    const result = await commands.changeCancelTranscribesToClipboardSetting(
+      value as boolean,
+    );
+    if (result.status === "error") throw new Error(result.error);
+  },
+  recording_reminders_enabled: async (value) => {
+    const result = await commands.changeRecordingRemindersEnabledSetting(
+      value as boolean,
+    );
+    if (result.status === "error") throw new Error(result.error);
+  },
+  recording_reminder_minutes: async (value) => {
+    const result = await commands.changeRecordingReminderMinutesSetting(
+      value as number,
+    );
+    if (result.status === "error") throw new Error(result.error);
+  },
+  recording_reminder_sound: async (value) => {
+    const result = await commands.changeRecordingReminderSoundSetting(
+      value as boolean,
+    );
+    if (result.status === "error") throw new Error(result.error);
+  },
   selected_microphone: (value) =>
     commands.setSelectedMicrophone(
       (value as string) === "Default" || value === null
@@ -633,8 +657,8 @@ export const useSettingsStore = create<SettingsStore>()(
       }
     },
 
-    // Check whether update checks are locked by system configuration
-    // (e.g. HANDY_DISABLE_UPDATER, set by the Nix package)
+    // Check whether update checks are locked off (always true in Better Handy
+    // builds, which ship without a self-updater)
     loadUpdateChecksLocked: async () => {
       try {
         const locked = await commands.isUpdateChecksLocked();

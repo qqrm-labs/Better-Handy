@@ -207,6 +207,19 @@
           "push_to_talk": "Grava enquanto você mantém o atalho pressionado",
           "toggle": "Toque no atalho para começar a gravar, toque novamente para parar"
         }
+      },
+      "recordingReminders": {
+        "title": "Forgotten recording reminders",
+        "enabledLabel": "Remind me while recording continues",
+        "enabledDescription": "For recordings started and stopped with separate presses, including a tap in Auto mode. No reminders while holding the shortcut. Speech and silence do not reset the timer.",
+        "minutesLabel": "First reminder after (minutes)",
+        "minutesDescription": "From 1 to 120 minutes. The interval doubles after each reminder: at {{first}}, {{second}}, {{third}} minutes from the start, and so on.",
+        "soundLabel": "Add a sound to notifications",
+        "soundDescription": "Play one short sound with each reminder, including the first. Uses the volume and output device from Sound settings. If that output is muted while recording, the notification is still shown but the sound is inaudible."
+      },
+      "cancelTranscribesToClipboard": {
+        "label": "Finish recording to clipboard on Cancel",
+        "description": "When enabled, the Cancel shortcut (Escape by default) finishes the active recording and copies the transcription without inserting or submitting it."
       }
     },
     "models": {
@@ -720,5 +733,11 @@
     "learnMore": "Como resolver isso",
     "recorderBlocked": "Não é possível gravar atalhos agora — o Secure Input do macOS está bloqueando os eventos de tecla. Resolva primeiro o aviso do Secure Input.",
     "dismiss": "Dispensar"
+  },
+  "notifications": {
+    "recordingTitle": "Recording is still running",
+    "recordingBody": "You have been recording for {{duration}}.",
+    "clipboardErrorTitle": "Could not copy text",
+    "clipboardErrorBody": "The clipboard is unavailable. Handy did not paste or submit the text."
   }
 }

@@ -258,37 +258,24 @@ Artifacts then land in `C:\h\release\...` instead of the repo's
 it is only picked up by freshly started processes. Then `bun run tauri dev`
 and `bun run tauri build` work normally.
 
-### Windows `tauri build` fails at bundling with `program not found`
+### Local Windows builds are unsigned
 
-If the build compiles all the way to `Built application at: ...\handy.exe` and
-then fails with:
-
-```
-Signing C:\...\handy.exe with a custom signing command
-failed to bundle project `program not found`
-```
-
-that's the code-signing step: `tauri.conf.json` configures a custom
-`signCommand` (`trusted-signing-cli`, Azure Trusted Signing) that only exists
-in the release CI environment. Local development doesn't need it:
+Better Handy does not configure the upstream Azure Trusted Signing command, so local
+bundles are built unsigned. No extra signing setup is needed for development:
 
 ```powershell
-# Development (no bundling/signing at all):
 bun run tauri dev
-
-# Or compile a release binary without the installer/signing step:
-bun run tauri build --no-bundle
+bun run tauri build
 ```
 
 ### Fork CI packages and signed releases
 
 Fork main builds and manual test builds explicitly select `artifact-only` mode.
 They retain Actions artifacts named `unsigned-test-*` for isolated testing;
-these are unsigned test packages, not trusted releases. A temporary runner-only
-Tauri configuration disables updater artifact generation and the upstream Windows
-signing command. The tracked updater public key, endpoint, and production signing
-configuration remain unchanged. These workflows do not publish a GitHub release
-or install anything on contributors' computers.
+these are unsigned test packages, not trusted releases. Better Handy disables
+updater artifact generation and does not configure the upstream Windows signing
+command or updater endpoint in the tracked Tauri configuration. These workflows
+do not publish a GitHub release or install anything on contributors' computers.
 
 `Fork artifact packaging` checks the build policy and packages MSI/NSIS installers
 on a standard GitHub-hosted Windows VM. It verifies that both installers are
@@ -298,9 +285,6 @@ it avoids adding artifact storage usage. Main and manual builds retain their
 existing artifact retention behavior. This does not validate packaging for every
 other target.
 
-The manual `Release` workflow still requires signing. The reusable workflow rejects
-any `release-id` combined with unsigned or artifact-only mode before building;
-it never falls back to unsigned release assets when credentials are unavailable.
-A fork needs its own deliberately configured signing credentials and release trust
-configuration before publishing signed releases. No credentials are generated or
-replaced by the test-artifact mode.
+Publishing signed releases requires a deliberately configured Better Handy
+signing identity, updater public key, endpoint, and release trust configuration.
+No credentials are generated or replaced by the test-artifact mode.

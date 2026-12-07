@@ -33,7 +33,7 @@ jobs:
       target: x86_64-pc-windows-msvc
       artifact-only: true
       sign-binaries: false
-      upload-artifacts: false
+      upload-artifacts: true
       asset-prefix: handy-pr
 
   macos-artifact:

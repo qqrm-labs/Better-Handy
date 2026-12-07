@@ -1,4 +1,3 @@
-use crate::utils;
 use log::{debug, warn};
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -154,6 +153,19 @@ pub enum PasteMethod {
     ShiftInsert,
     CtrlShiftV,
     ExternalScript,
+}
+
+pub const MIN_RECORDING_REMINDER_MINUTES: u32 = 1;
+pub const MAX_RECORDING_REMINDER_MINUTES: u32 = 120;
+
+pub fn validate_recording_reminder_minutes(minutes: u32) -> Result<(), String> {
+    if (MIN_RECORDING_REMINDER_MINUTES..=MAX_RECORDING_REMINDER_MINUTES).contains(&minutes) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Reminder interval must be between {MIN_RECORDING_REMINDER_MINUTES} and {MAX_RECORDING_REMINDER_MINUTES} minutes"
+        ))
+    }
 }
 
 /// How the transcribe shortcut's key events drive a recording.
@@ -380,6 +392,14 @@ pub struct AppSettings {
     #[serde(default = "default_hold_threshold_ms")]
     pub hold_threshold_ms: u64,
     #[serde(default)]
+    pub cancel_transcribes_to_clipboard: bool,
+    #[serde(default)]
+    pub recording_reminders_enabled: bool,
+    #[serde(default = "default_recording_reminder_minutes")]
+    pub recording_reminder_minutes: u32,
+    #[serde(default)]
+    pub recording_reminder_sound: bool,
+    #[serde(default)]
     pub audio_feedback: bool,
     #[serde(default = "default_audio_feedback_volume")]
     pub audio_feedback_volume: f32,
@@ -549,7 +569,7 @@ fn default_autostart_enabled() -> bool {
 }
 
 fn default_update_checks_enabled() -> bool {
-    true
+    false
 }
 
 fn default_show_whats_new_on_update() -> bool {
@@ -562,6 +582,10 @@ fn default_whats_new_last_seen_version() -> String {
 
 fn default_selected_language() -> String {
     "auto".to_string()
+}
+
+fn default_recording_reminder_minutes() -> u32 {
+    MIN_RECORDING_REMINDER_MINUTES
 }
 
 fn default_overlay_position() -> OverlayPosition {
@@ -914,6 +938,10 @@ pub fn get_default_settings() -> AppSettings {
         bindings,
         shortcut_activation: ShortcutActivation::default(),
         hold_threshold_ms: default_hold_threshold_ms(),
+        cancel_transcribes_to_clipboard: false,
+        recording_reminders_enabled: false,
+        recording_reminder_minutes: default_recording_reminder_minutes(),
+        recording_reminder_sound: false,
         audio_feedback: false,
         audio_feedback_volume: default_audio_feedback_volume(),
         sound_theme: default_sound_theme(),
@@ -1106,6 +1134,30 @@ fn apply_settings_migrations(
 ) -> bool {
     let mut updated = false;
 
+    if settings
+        .bindings
+        .remove("transcribe_to_clipboard")
+        .is_some()
+    {
+        updated = true;
+    }
+    if ["dictation_target", "notify_delivery_failure"]
+        .iter()
+        .any(|key| settings_value.get(*key).is_some())
+    {
+        updated = true;
+    }
+
+    // Bound hand-edited stores too: zero would cause repeated immediate alerts.
+    let reminder_minutes = settings.recording_reminder_minutes.clamp(
+        MIN_RECORDING_REMINDER_MINUTES,
+        MAX_RECORDING_REMINDER_MINUTES,
+    );
+    if reminder_minutes != settings.recording_reminder_minutes {
+        settings.recording_reminder_minutes = reminder_minutes;
+        updated = true;
+    }
+
     // One-time onboarding migration: users with an explicit selected model have
     // already made it through model selection. Users who merely have compatible
     // files on disk should still see onboarding.
@@ -1192,19 +1244,16 @@ fn apply_settings_migrations(
     updated
 }
 
-/// Update checks are forced off (without touching the persisted setting) when
-/// `HANDY_DISABLE_UPDATER` is set — e.g. by the Nix package, since self-update
-/// can't work against an immutable /nix/store install.
+/// Better Handy currently publishes no signed updater artifacts of its own, so
+/// update checks are always disabled without touching the persisted setting.
 pub fn update_checks_forced_disabled() -> bool {
-    use std::sync::OnceLock;
-    static IS_UPDATER_DISABLED: OnceLock<bool> = OnceLock::new();
-    *IS_UPDATER_DISABLED.get_or_init(|| utils::env_flag_enabled("HANDY_DISABLE_UPDATER"))
+    true
 }
 
 /// Effective updater state: the user's stored preference, overridden to `false`
-/// while `HANDY_DISABLE_UPDATER` is set. Callers deciding whether to actually
-/// check for updates must use this rather than reading `update_checks_enabled`
-/// directly, so the forced-off state never leaks into the persisted setting.
+/// for Better Handy builds. Callers deciding whether to actually check for
+/// updates must use this rather than reading `update_checks_enabled` directly,
+/// so the forced-off state never leaks into the persisted setting.
 pub fn update_checks_effectively_enabled(settings: &AppSettings) -> bool {
     settings.update_checks_enabled && !update_checks_forced_disabled()
 }
@@ -1246,6 +1295,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn fork_builds_disable_update_checks() {
+        let settings = get_default_settings();
+
+        assert!(!settings.update_checks_enabled);
+        assert!(update_checks_forced_disabled());
+        assert!(!update_checks_effectively_enabled(&settings));
+    }
+
+    #[test]
     fn stored_binding_returns_the_requested_binding() {
         let settings = get_default_settings();
 
@@ -1278,10 +1336,93 @@ mod tests {
             ShortcutActivation::HoldOrToggle
         );
         assert_eq!(settings.hold_threshold_ms, default_hold_threshold_ms());
+        assert!(!settings.cancel_transcribes_to_clipboard);
+        assert!(!settings.recording_reminders_enabled);
+        assert_eq!(settings.recording_reminder_minutes, 1);
+        assert!(!settings.recording_reminder_sound);
         assert!(!settings.audio_feedback);
         assert!(settings.filler_word_removal_enabled);
         // Bindings default to empty; the load path merges the real defaults in.
         assert!(settings.bindings.is_empty());
+    }
+
+    #[test]
+    fn dictation_preferences_survive_round_trip_and_legacy_delivery_cleanup() {
+        let mut stored = default_settings_json();
+        stored["cancel_transcribes_to_clipboard"] = serde_json::json!(true);
+        stored["dictation_target"] = serde_json::json!("recording_end");
+        stored["notify_delivery_failure"] = serde_json::json!(true);
+        stored["recording_reminders_enabled"] = serde_json::json!(true);
+        stored["recording_reminder_minutes"] = serde_json::json!(7);
+        stored["recording_reminder_sound"] = serde_json::json!(true);
+        stored["bindings"]["transcribe_to_clipboard"] = serde_json::json!({
+            "id": "transcribe_to_clipboard",
+            "name": "Finish to clipboard",
+            "description": "Retired shortcut",
+            "default_binding": "ctrl+escape",
+            "current_binding": "ctrl+shift+f12"
+        });
+
+        let mut settings: AppSettings = serde_json::from_value(stored.clone()).unwrap();
+        assert!(apply_settings_migrations(&mut settings, &stored));
+        assert!(settings.cancel_transcribes_to_clipboard);
+        assert!(settings.recording_reminders_enabled);
+        assert_eq!(settings.recording_reminder_minutes, 7);
+        assert!(settings.recording_reminder_sound);
+        assert!(!settings.bindings.contains_key("transcribe_to_clipboard"));
+
+        let normalized = serde_json::to_value(&settings).unwrap();
+        assert!(normalized.get("dictation_target").is_none());
+        assert!(normalized.get("notify_delivery_failure").is_none());
+        assert!(!apply_settings_migrations(&mut settings, &normalized));
+        assert_eq!(serde_json::to_value(settings).unwrap(), normalized);
+    }
+
+    #[test]
+    fn retired_delivery_fields_trigger_persisted_cleanup() {
+        let mut stored = default_settings_json();
+        stored["dictation_target"] = serde_json::json!("recording_start");
+        stored["notify_delivery_failure"] = serde_json::json!(false);
+
+        let mut settings: AppSettings = serde_json::from_value(stored.clone()).unwrap();
+        assert!(apply_settings_migrations(&mut settings, &stored));
+        let normalized = serde_json::to_value(&settings).unwrap();
+        assert!(normalized.get("dictation_target").is_none());
+        assert!(normalized.get("notify_delivery_failure").is_none());
+        assert!(!apply_settings_migrations(&mut settings, &normalized));
+    }
+
+    #[test]
+    fn invalid_reminder_intervals_cannot_create_an_immediate_alert_loop() {
+        for (stored_minutes, expected) in [(0, 1), (121, 120), (u32::MAX, 120)] {
+            assert!(validate_recording_reminder_minutes(stored_minutes).is_err());
+            let mut stored = default_settings_json();
+            stored["recording_reminder_minutes"] = serde_json::json!(stored_minutes);
+            stored["recording_reminders_enabled"] = serde_json::json!(true);
+            let mut settings: AppSettings = serde_json::from_value(stored.clone()).unwrap();
+            assert!(apply_settings_migrations(&mut settings, &stored));
+            assert_eq!(settings.recording_reminder_minutes, expected);
+            assert!(settings.recording_reminders_enabled);
+            let normalized = serde_json::to_value(&settings).unwrap();
+            assert!(!apply_settings_migrations(&mut settings, &normalized));
+        }
+        for minutes in [1, 2, 7, 120] {
+            assert!(validate_recording_reminder_minutes(minutes).is_ok());
+        }
+    }
+
+    #[test]
+    fn invalid_reminder_sound_does_not_reset_other_preferences() {
+        let mut stored = default_settings_json();
+        stored["recording_reminder_sound"] = serde_json::json!("future_sound");
+        stored["recording_reminders_enabled"] = serde_json::json!(true);
+        stored["recording_reminder_minutes"] = serde_json::json!(5);
+        stored["bindings"]["transcribe"]["current_binding"] = serde_json::json!("f13");
+        let settings = salvage_settings(&stored);
+        assert!(!settings.recording_reminder_sound);
+        assert!(settings.recording_reminders_enabled);
+        assert_eq!(settings.recording_reminder_minutes, 5);
+        assert_eq!(settings.bindings["transcribe"].current_binding, "f13");
     }
 
     /// Frozen snapshot of a real v0.9.0-era settings store, as written to
