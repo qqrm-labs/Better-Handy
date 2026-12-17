@@ -435,7 +435,7 @@ jobs:
             '.bundle.linux.deb.files["/usr/lib/Handy/libonnxruntime.so.1"] = $so1' \
             src-tauri/tauri.conf.json > tmp.json && mv tmp.json src-tauri/tauri.conf.json
 
-      # Windows x64 links a BASELINE ONNX Runtime dynamically instead of statically
+      # Windows links a BASELINE ONNX Runtime dynamically instead of statically
       # embedding pyke's default download-binaries build, which is compiled with a
       # global /arch:AVX2 baseline and executes BMI2/AVX in a C++ static initializer
       # — crashing at process startup on any pre-Haswell CPU (Sandy/Ivy Bridge, older
@@ -443,12 +443,14 @@ jobs:
       # MLAS runtime CPU dispatch, so it runs everywhere and dispatches to AVX2/AVX-512
       # kernels when present (perf parity on capable CPUs). build.rs stages
       # onnxruntime.dll into transcribe-libs/, which tauri.windows.conf.json bundles
-      # beside Handy.exe. ARM64 is excluded (all modern CPUs; keeps its static
-      # ORT posture).
+      # beside Handy.exe. ARM64 uses the same dynamic posture from the
+      # win-arm64 runtime in the same NuGet package: ort-sys's static
+      # download-binaries strategy has no aarch64-pc-windows-msvc artifact
+      # and its build script panics with NotFound on windows-11-arm runners.
       # Sourced from Microsoft's CPU NuGet package at the same pinned version.
       # The package bytes were verified against NuGet's catalog SHA-512.
-      - name: Install ONNX Runtime (Windows x64)
-        if: contains(inputs.platform, 'windows') && !contains(inputs.target, 'aarch64')
+      - name: Install ONNX Runtime (Windows)
+        if: contains(inputs.platform, 'windows')
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -458,7 +460,8 @@ jobs:
           $expected = '782564d3d68e87269ea1812cc94710ad06fe014faf093f01a6f89d0bd58719d3'
           if ((Get-FileHash ort.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expected) { throw 'ONNX Runtime checksum mismatch' }
           Expand-Archive -Path ort.zip -DestinationPath ort-dist -Force
-          $ortLib = (Resolve-Path "ort-dist/runtimes/win-x64/native").Path
+          $runtime = if ("${{ inputs.target }}" -like "*aarch64*") { "win-arm64" } else { "win-x64" }
+          $ortLib = (Resolve-Path "ort-dist/runtimes/$runtime/native").Path
           Write-Host "ORT_LIB_LOCATION=$ortLib"
           Add-Content -Path $env:GITHUB_ENV -Value "ORT_LIB_LOCATION=$ortLib"
           Add-Content -Path $env:GITHUB_ENV -Value "ORT_PREFER_DYNAMIC_LINK=1"
