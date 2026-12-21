@@ -1,5 +1,6 @@
 import React from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import {
   AudioLines,
   Check,
@@ -27,7 +28,7 @@ import { useSettingsStore } from "@/stores/settingsStore";
 // Get display text for model's language support
 const getLanguageDisplayText = (
   supportedLanguages: string[],
-  t: (key: string, options?: Record<string, unknown>) => string,
+  t: TFunction,
 ): string => {
   const capabilityLanguages = getUniqueCapabilityLanguages(supportedLanguages);
   if (capabilityLanguages.length === 1) {
