@@ -68,7 +68,7 @@ jobs:
             args: "--target aarch64-pc-windows-msvc"
             target: "aarch64-pc-windows-msvc"
 
-    uses: ./.github/workflows/build.yml
+    uses: $/.github/workflows/build.yml
     with:
       platform: ${{ matrix.platform }}
       target: ${{ matrix.target }}
