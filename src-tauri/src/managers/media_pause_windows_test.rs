@@ -259,7 +259,9 @@ fn set_audio_source(fixture: &mut Fixture) {
 fn exercise_controller(fixture: &Fixture) {
     fixture.player.Play().unwrap();
     fixture.describe("initial Play requested, before production controller");
-    let manager = SessionManager::RequestAsync().unwrap().get().unwrap();
+    // windows 0.62 routes IAsyncOperation through windows-future, whose blocking
+    // wait is `join()` (the old `IAsyncOperation::get()` is gone).
+    let manager = SessionManager::RequestAsync().unwrap().join().unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
     let session = loop {
         let own = manager.GetSessions().unwrap().into_iter().find(|session| {
